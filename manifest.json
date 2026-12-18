@@ -3,7 +3,7 @@
   "id": "tahayvr.theme-marketplace",
   "name": "Theme Marketplace",
   "version": "1.0.0",
-  "author": "Taha",
+  "author": "tahayvr",
   "license": "Apache-2.0",
   "description": "Browse the Omarchy theme marketplace, then install, switch to, update or remove a theme without leaving the desktop.",
   "kinds": [
