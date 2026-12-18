@@ -18,7 +18,7 @@
   "barWidget": {
     "displayName": "Theme Marketplace",
     "description": "Opens the theme marketplace.",
-    "category": "Tools",
+    "category": "Desktop",
     "allowMultiple": false,
     "defaultSection": "right",
     "defaults": {
