@@ -410,13 +410,22 @@ Item {
     return root.localNames.indexOf(name) !== -1 || root.installedNames.indexOf(name) !== -1
   }
 
-  // Installed from the marketplace, and the registry has validated a newer
-  // commit since. `omarchy theme update` cannot move a pinned theme, so the
-  // browser does.
+  // Installed by the marketplace (its folder carries the .marketplace marker,
+  // so it is pinned to a validated commit), and the registry has validated a
+  // newer commit since. A theme the user cloned, made or installed from a URL
+  // has no marker and never qualifies: an update here only ever moves a pinned
+  // theme to another validated commit. `omarchy theme update` cannot move a
+  // pinned theme, so the marketplace does.
   function isOutdated(theme) {
     if (!theme || !theme.commit) return false
+    if (root.installedNames.indexOf(theme.name) === -1) return false
     var pinned = root.installedCommits[theme.name]
     return pinned !== undefined && pinned !== "" && pinned !== theme.commit
+  }
+
+  function canUpdate() {
+    return (root.currentState === "installed" || root.currentState === "inUse")
+      && root.isOutdated(root.current)
   }
 
   function isOwnCopy(name) {
@@ -672,6 +681,8 @@ Item {
             root.primaryAction()
           } else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) {
             root.openThemePage()
+          } else if (event.key === Qt.Key_U && (event.modifiers & Qt.ControlModifier)) {
+            if (root.canUpdate()) root.runOnCurrent("update")
           } else if (event.key === Qt.Key_S && (event.modifiers & Qt.ControlModifier)) {
             root.cycleSort()
           } else if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) {
@@ -1335,9 +1346,9 @@ Item {
                   ActionButton {
                     id: updateButton
                     width: secondaryRow.buttonWidth
-                    visible: (root.currentState === "installed" || root.currentState === "inUse")
-                      && root.isOutdated(root.current)
+                    visible: root.canUpdate()
                     label: strings.t("update")
+                    keys: "Ctrl+U"
                     onPicked: root.runOnCurrent("update")
                   }
 

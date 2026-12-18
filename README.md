@@ -38,6 +38,7 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 | Arrow keys, Page Up/Down, Home/End | Move |
 | Enter (or double-click) | Install the theme, or switch to it if it is installed |
 | Ctrl+O | Open the theme's page on themes.omarchy.org |
+| Ctrl+U | Update the theme to its newest validated commit (when the Update button shows) |
 | Ctrl+S | Cycle the sort order |
 | Alt+1 to Alt+5 | Toggle Dark, Light, Featured, New, Installed |
 | Ctrl+R | Refresh the catalog |
@@ -56,7 +57,7 @@ A listed theme is a stranger's repository picked off a wall of previews, so the 
 
 ## Updating
 
-A marketplace theme stays on its validated commit until it is moved on. When the registry has validated a newer commit, the theme's pane shows an **Update** button. To update every marketplace theme at once:
+A marketplace theme stays on its validated commit until it is moved on. When the registry has validated a newer commit, the theme's pane shows an **Update** button (Ctrl+U). It only appears for themes the marketplace installed, and only moves them to a commit the marketplace validated; your own copies never get one. To update every marketplace theme at once:
 
 ```bash
 bash ~/.config/omarchy/plugins/tahayvr.theme-marketplace/bin/theme-update
