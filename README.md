@@ -11,7 +11,7 @@ A wall of theme previews with the selected one written out beside it: its palett
 Needs Omarchy 4.6 or newer.
 
 ```bash
-omarchy plugin add https://github.com/tahayvr/omarchy-theme-marketplace --enable
+omarchy plugin add https://github.com/tahayvr/omarchy-theme-marketplace-plugin --enable
 ```
 
 Enabling it puts a palette icon on the bar. Move it with `omarchy bar move tahayvr.theme-marketplace --section center`, or take it off the bar and use a keybinding instead.
