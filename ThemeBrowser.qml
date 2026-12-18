@@ -970,8 +970,7 @@ Item {
 
                       Column {
                         anchors.left: parent.left
-                        anchors.right: swatchStrip.left
-                        anchors.rightMargin: Style.spacing.md
+                        anchors.right: parent.right
                         anchors.top: parent.top
 
                         Text {
@@ -998,38 +997,6 @@ Item {
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.bodySmall
                           elide: Text.ElideRight
-                        }
-                      }
-
-                      // A glance at the palette, so two themes with similar
-                      // screenshots can still be told apart.
-                      Rectangle {
-                        id: swatchStrip
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.topMargin: Style.spacing.xs
-                        width: swatchRow.width + 2
-                        height: Style.font.body + 2
-                        radius: Style.spacing.xs
-                        color: root.hairline
-                        visible: cell.modelData.palette.length > 0
-
-                        Row {
-                          id: swatchRow
-                          x: 1
-                          y: 1
-
-                          Repeater {
-                            model: cell.modelData.palette.slice(0, 6)
-
-                            Rectangle {
-                              required property string modelData
-
-                              width: Math.round(Style.font.body * 0.8)
-                              height: Style.font.body
-                              color: modelData
-                            }
-                          }
                         }
                       }
                     }
