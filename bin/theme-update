@@ -1,0 +1,149 @@
+#!/bin/bash
+
+# Moves themes installed from the marketplace to their newest validated commit:
+#
+#   theme-update           every theme installed from the marketplace
+#   theme-update <name>    only the one listed under that name
+#
+# A marketplace theme sits on the commit the validator checked, deliberately
+# not on a branch, so `omarchy theme update`, which pulls each theme's branch,
+# cannot move it: it reports "You are not currently on a branch" for each one
+# and leaves it where it is. This is the update for those. Themes cloned from a
+# URL or made by hand have no marker and are left to `omarchy theme update`.
+
+set -uo pipefail
+
+BIN_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+THEME_MOVED=0
+
+# The commit a theme moves to can carry files the one it was on did not, and git
+# applies the clone's own sparse-checkout patterns as it goes, so what was
+# refused at install stays refused. Applying the list again here is for the
+# other direction: a newer plugin that tightens it should reach themes
+# installed under the looser one.
+#
+# Only the clones theme-install made are touched: those are sparse. A theme
+# cloned whole from a URL stays whole.
+resparse() {
+  local theme="$1"
+
+  [[ $(git -C "$theme" config core.sparseCheckout) == "true" ]] || return 0
+  bash "$BIN_DIR/theme-files" | git -C "$theme" sparse-checkout set --no-cone --stdin
+}
+
+theme_files() {
+  find "$1" -path "$1/.git" -prune -o -type f -print | sort
+}
+
+# A theme already on its validated commit still takes the current list. When
+# that changes what is on disk -- intros arriving, retired files leaving -- the
+# theme counts as moved, so the desktop restages it.
+reapply_files() {
+  local theme="$1"
+  local before
+
+  before=$(theme_files "$theme")
+
+  if ! resparse "$theme"; then
+    echo "  could not apply the theme file list"
+    return 1
+  fi
+
+  if [[ $(theme_files "$theme") != "$before" ]]; then
+    echo "  checked out the files this Omarchy reads"
+    THEME_MOVED=1
+  fi
+}
+
+update_pinned() {
+  local theme="$1"
+  local name
+  local installed
+  local entry
+  local latest
+
+  name=$(jq -r '.name // empty' "$theme/.marketplace")
+  installed=$(jq -r '.commit // empty' "$theme/.marketplace")
+
+  # A catalog that cannot be read is not a theme that was delisted. The live
+  # entry, not the cached catalog: an install takes the live one, and a cache
+  # older than it would read as a step back and undo it.
+  if ! entry=$(bash "$BIN_DIR/theme-catalog" --entry "$name" --live); then
+    echo "  could not read the marketplace; left at ${installed:0:12}"
+    return 1
+  fi
+
+  latest=$(jq -r '.commit // empty' <<<"$entry")
+
+  if [[ -z $latest ]]; then
+    echo "  no longer listed on the marketplace; left at ${installed:0:12}"
+    return 0
+  fi
+
+  if [[ $latest == "$installed" ]]; then
+    reapply_files "$theme" || return 1
+    echo "  already at the validated commit ${installed:0:12}"
+    return 0
+  fi
+
+  if ! git -C "$theme" cat-file -e "$latest^{commit}" 2>/dev/null &&
+    ! git -C "$theme" fetch --quiet origin "$latest" 2>/dev/null; then
+    echo "  could not fetch ${latest:0:12}; left at ${installed:0:12}"
+    return 1
+  fi
+
+  if ! resparse "$theme"; then
+    echo "  could not apply the theme file list; left at ${installed:0:12}"
+    return 1
+  fi
+  git -C "$theme" checkout --quiet --detach "$latest" || return 1
+
+  jq --arg commit "$latest" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '.commit = $commit | .installed_at = $at' "$theme/.marketplace" >"$theme/.marketplace.new" &&
+    mv -f "$theme/.marketplace.new" "$theme/.marketplace"
+
+  echo "  ${installed:0:12} -> ${latest:0:12}"
+  THEME_MOVED=1
+}
+
+only="${1:-}"
+mapfile -t themes < <(bash "$BIN_DIR/theme-pinned")
+
+THEME_NAME_PATH="$HOME/.local/state/omarchy/current/theme.name"
+moved=()
+status=0
+found=0
+
+for theme in "${themes[@]}"; do
+  name=$(basename "$theme")
+  listed=$(jq -r '.name // empty' "$theme/.marketplace")
+  [[ -z $only || $listed == "$only" ]] || continue
+  found=1
+
+  echo "Updating: $name"
+
+  THEME_MOVED=0
+  update_pinned "$theme" || status=1
+  (( THEME_MOVED )) && moved+=("$name")
+done
+
+if [[ -n $only ]] && (( ! found )); then
+  echo "Error: '$only' is not a theme installed from the marketplace."
+  exit 1
+fi
+
+# A theme that changed under the running desktop is still the old one until it
+# is staged again. Which theme is current is read now, not before the fetches:
+# one the user switched to meanwhile is theirs. omarchy-theme-refresh restages
+# whatever is current and keeps its wallpaper, where omarchy-theme-set would
+# move to the next.
+current=$(cat "$THEME_NAME_PATH" 2>/dev/null)
+for name in "${moved[@]}"; do
+  if [[ $name == "$current" ]]; then
+    echo "Re-applying $current"
+    omarchy-theme-refresh
+    break
+  fi
+done
+
+exit $status

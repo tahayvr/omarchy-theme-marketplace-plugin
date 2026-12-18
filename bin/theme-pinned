@@ -1,0 +1,38 @@
+#!/bin/bash
+
+# Lists the themes installed from the marketplace at a validated commit: the
+# folders under ~/.config/omarchy/themes that carry the .marketplace marker
+# theme-install leaves.
+#
+#   theme-pinned            one theme directory per line
+#   theme-pinned --names    the name the marketplace lists each one under,
+#                           which is what the catalog can be asked about again
+#   theme-pinned --commits  "<name><TAB><commit>" per theme, which is how the
+#                           browser tells a theme with a newer validated commit
+#
+# Exits nonzero when there are none, so a caller can ask whether any exist
+# without reading the list.
+
+set -uo pipefail
+
+mode="dirs"
+case "${1:-}" in
+--names) mode="names" ;;
+--commits) mode="commits" ;;
+esac
+
+status=1
+
+for theme in ~/.config/omarchy/themes/*; do
+  [[ ! -L $theme && -f $theme/.marketplace ]] || continue
+
+  case "$mode" in
+  names) jq -r '.name // empty' "$theme/.marketplace" ;;
+  commits) jq -r 'select(.name) | "\(.name)\t\(.commit // "")"' "$theme/.marketplace" ;;
+  *) echo "$theme" ;;
+  esac
+
+  status=0
+done
+
+exit $status

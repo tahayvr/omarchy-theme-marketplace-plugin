@@ -1,0 +1,161 @@
+#!/bin/bash
+
+# Installs a theme the marketplace lists, by the name it lists it under, and
+# switches to it:
+#
+#   theme-install <name>
+#
+# Unlike `omarchy theme install <url>`, which clones a repository the user
+# named whole and follows its branch, a listed theme is a stranger's repository
+# picked off a wall of previews. So only the files Omarchy reads are checked
+# out (theme-files), at the commit the marketplace's validator checked, and a
+# marker records where it came from so theme-update can move it to the next
+# validated commit.
+
+set -uo pipefail
+
+BIN_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+THEMES_DIR="$HOME/.config/omarchy/themes"
+
+# The name is joined into a path that is about to be replaced, and then names a
+# directory the rest of Omarchy passes around by name. So it is held to the
+# characters a theme name needs rather than screened for the harm of the day:
+# a name of `..` would take ~/.config/omarchy with it. A bracket range follows
+# the locale's collation, not ASCII, so the locale is pinned.
+looks_like_a_theme_name() {
+  local candidate="$1"
+
+  (LC_ALL=C; [[ $candidate =~ ^[a-z0-9_][a-z0-9._+-]*$ ]])
+}
+
+# Only the files theme-files names are checked out, so a theme's scripts,
+# editor configs and CI never reach the disk. --filter=blob:none means they are
+# not downloaded either. The path is a fresh one to clone into, not the
+# installed theme: see install_from_catalog.
+clone_listed_theme() {
+  local url="$1"
+  local path="$2"
+
+  if ! git clone --no-checkout --filter=blob:none -- "$url" "$path"; then
+    echo "Error: Failed to clone theme repo."
+    return 1
+  fi
+
+  if ! bash "$BIN_DIR/theme-files" | git -C "$path" sparse-checkout set --no-cone --stdin ||
+    ! git -C "$path" checkout --quiet; then
+    rm -rf "$path"
+    echo "Error: Failed to check out the theme's files."
+    return 1
+  fi
+}
+
+# What the marketplace listed is a repository at one commit, and that is the
+# commit its validator checked. Following the branch instead would install
+# whatever landed since, so the commit is what gets checked out -- and a repo
+# that no longer has it is a failure to report, not something to paper over by
+# taking HEAD.
+pin_theme() {
+  local path="$1"
+  local commit="$2"
+
+  if ! git -C "$path" cat-file -e "$commit^{commit}" 2>/dev/null &&
+    ! git -C "$path" fetch --quiet origin "$commit" 2>/dev/null; then
+    return 1
+  fi
+
+  git -C "$path" checkout --quiet --detach "$commit"
+}
+
+# Records where the theme came from so theme-update can move it to the next
+# validated commit rather than pull a branch it is deliberately not on. The
+# dotfile is never staged by omarchy-theme-set, which copies "$source"/*, and
+# git is told to ignore it so the clone still reads as clean.
+mark_theme() {
+  local path="$1"
+  local name="$2"
+  local repo="$3"
+  local commit="$4"
+
+  jq -n --arg name "$name" --arg repo "$repo" --arg commit "$commit" \
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{schema_version: 1, name: $name, repo: $repo, commit: $commit, installed_at: $at}' \
+    >"$path/.marketplace"
+  echo ".marketplace" >>"$path/.git/info/exclude"
+}
+
+install_from_catalog() {
+  local name="$1"
+  local entry
+  local repo
+  local commit
+  local path
+  local staging
+
+  entry=$(bash "$BIN_DIR/theme-catalog" --entry "$name" --live) || return 1
+
+  if [[ -z $entry ]]; then
+    echo "Error: '$name' is not a theme in the marketplace. Refresh the theme marketplace's catalog with Ctrl+R."
+    return 1
+  fi
+
+  repo=$(jq -r '.repo' <<<"$entry")
+  commit=$(jq -r '.commit' <<<"$entry")
+
+  # Refuse a URL that names a git option or a transport helper before cloning.
+  omarchy-git-url-check "$repo" || return 1
+
+  # The directory is the name the marketplace lists. The registry assigns it
+  # and keeps it unique, so two artists whose repos derive the same name still
+  # install side by side.
+  path="$THEMES_DIR/$name"
+
+  # A theme directory that is a symlink is someone's own working copy.
+  if [[ -L $path ]]; then
+    echo "Error: $path is a symlink to your own theme. Remove it first if you want to install over it."
+    return 1
+  fi
+
+  # A folder without the marker was not put there by the marketplace: it is a
+  # theme the user cloned, made or installed from a URL, and may hold work of
+  # theirs. Installing by name replaces only what an earlier install left.
+  if [[ -e $path && ! -f $path/.marketplace ]]; then
+    echo "Error: $path is your own copy of this theme, not one the marketplace installed. Remove it first if you want the marketplace's copy: omarchy theme remove $name"
+    return 1
+  fi
+
+  # The new copy is built beside the old one and swapped in only once it is
+  # pinned and marked, so a clone, checkout or pin that fails leaves the theme
+  # already installed as it was. The leading dot keeps it out of every theme
+  # list while it is being built.
+  staging=$(mktemp -d "$THEMES_DIR/.$name.XXXXXX") || return 1
+
+  if ! clone_listed_theme "$repo" "$staging/theme"; then
+    rm -rf "$staging"
+    return 1
+  fi
+
+  if ! pin_theme "$staging/theme" "$commit"; then
+    rm -rf "$staging"
+    echo "Error: '$name' no longer has the commit the marketplace validated. Refresh the theme marketplace's catalog with Ctrl+R."
+    return 1
+  fi
+
+  mark_theme "$staging/theme" "$name" "$repo" "$commit"
+  rm -rf "$path"
+  mv "$staging/theme" "$path"
+  rm -rf "$staging"
+  omarchy-theme-set "$name"
+}
+
+if (( $# != 1 )); then
+  echo "Usage: theme-install <theme-name>" >&2
+  exit 1
+fi
+
+if ! looks_like_a_theme_name "$1"; then
+  echo "Error: '$1' is not a theme name. Install a theme from a git URL with: omarchy theme install <url>" >&2
+  exit 1
+fi
+
+mkdir -p "$THEMES_DIR"
+install_from_catalog "$1"

@@ -1,0 +1,429 @@
+#!/bin/bash
+
+# Installing a listed theme pins it to the commit the marketplace validated, and
+# everything downstream -- updating it, listing it, browsing past it -- depends
+# on that pin and on the marker left beside it. Exercised against a catalog
+# served over file:// and repositories created here, with theme staging
+# stubbed, so the clone, the checkout and the marker are the real ones.
+#
+# Run with: bash tests/marketplace-test.sh
+# Needs git, jq, and Omarchy's omarchy-git-url-check (from $OMARCHY_PATH/bin).
+
+set -euo pipefail
+
+PLUGIN="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+FIXTURES="$PLUGIN/tests/fixtures"
+OMARCHY_BIN="${OMARCHY_PATH:-/usr/share/omarchy}/bin"
+
+pass() { printf 'ok - %s\n' "$1"; }
+
+fail() {
+  [[ -n ${2:-} ]] && printf '%s\n' "$2" >&2
+  printf 'not ok - %s\n' "$1" >&2
+  exit 1
+}
+
+assert_contains() {
+  [[ $2 == *"$3"* ]] || fail "$1" "expected to contain: $3"$'\n'"actual:"$'\n'"$2"
+  pass "$1"
+}
+
+assert_equal() {
+  [[ $2 == "$3" ]] || fail "$1" "expected: $3"$'\n'"actual:   $2"
+  pass "$1"
+}
+
+for command in git jq; do
+  command -v "$command" >/dev/null || fail "$command is required"
+done
+[[ -x $OMARCHY_BIN/omarchy-git-url-check ]] || fail "omarchy-git-url-check is required (set OMARCHY_PATH)"
+
+install_theme() { bash "$PLUGIN/bin/theme-install" "$@"; }
+update_themes() { bash "$PLUGIN/bin/theme-update" "$@"; }
+catalog() { bash "$PLUGIN/bin/theme-catalog" "$@"; }
+pinned() { bash "$PLUGIN/bin/theme-pinned" "$@"; }
+theme_files() { bash "$PLUGIN/bin/theme-files"; }
+
+# --- setup ------------------------------------------------------------------
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+HOME_DIR="$TMP/home"
+CDN="$TMP/cdn"
+STUBS="$TMP/stubs"
+THEMES="$HOME_DIR/.config/omarchy/themes"
+CALLS="$TMP/calls"
+
+declare -A REPOS COMMITS
+
+mkdir -p "$THEMES" "$HOME_DIR/.local/state/omarchy/current" "$CDN/v1" "$STUBS"
+
+# Two commits each, so a test can pin to the older one and watch an update move.
+make_repo() {
+  local name="$1"
+  local dir="$TMP/repos/omarchy-$name-theme"
+
+  mkdir -p "$dir/backgrounds/intros" "$dir/backgrounds/loops" "$dir/docs"
+  printf 'accent = "#3355ff"\nbackground = "#0b0b13"\n' >"$dir/colors.toml"
+  printf 'preview\n' >"$dir/preview.png"
+  printf 'shell\n' >"$dir/shell.lock.toml"
+  printf 'wallpaper\n' >"$dir/backgrounds/one.jpg"
+  printf 'intro\n' >"$dir/backgrounds/intros/one.mp4"
+  printf 'loop\n' >"$dir/backgrounds/loops/one.mp4"
+  printf 'unlock\n' >"$dir/unlock.png"
+  printf 'Yaru-blue\n' >"$dir/icons.theme"
+  printf 'notes\n' >"$dir/backgrounds/notes.txt"
+  printf 'gallery\n' >"$dir/docs/screenshot.png"
+  printf 'vim.cmd\n' >"$dir/neovim.lua"
+
+  git -C "$dir" init --quiet -b master
+  git -C "$dir" -c user.email=t@e -c user.name=t add -A
+  git -C "$dir" -c user.email=t@e -c user.name=t commit --quiet -m first
+  printf 'accent = "#4466ff"\nbackground = "#0b0b13"\n' >"$dir/colors.toml"
+  git -C "$dir" -c user.email=t@e -c user.name=t commit --quiet -am second
+
+  printf '%s' "$dir"
+}
+
+# A repo built to get files past the allowlist: a directory wearing the name of
+# a file Omarchy does read, something below backgrounds, and an installer.
+make_hostile_repo() {
+  local dir="$TMP/repos/omarchy-hostile-theme"
+
+  mkdir -p "$dir/colors.toml" "$dir/README.md" "$dir/backgrounds/nested" "$dir/backgrounds/intros/deeper"
+  printf 'payload\n' >"$dir/backgrounds/intros/evil.sh"
+  printf 'video\n' >"$dir/backgrounds/intros/deeper/real.mp4"
+  printf 'payload\n' >"$dir/colors.toml/evil.sh"
+  printf 'payload\n' >"$dir/README.md/evil.sh"
+  printf 'payload\n' >"$dir/backgrounds/nested/evil.sh"
+  printf 'payload\n' >"$dir/install.sh"
+  printf 'wallpaper\n' >"$dir/backgrounds/real.jpg"
+
+  git -C "$dir" init --quiet -b master
+  git -C "$dir" -c user.email=t@e -c user.name=t add -A
+  git -C "$dir" -c user.email=t@e -c user.name=t commit --quiet -m hostile
+
+  printf '%s' "$dir"
+}
+
+# "delta" is listed under a name its repo does not derive to (omarchy-dlt-theme).
+for name in alpha beta gamma delta; do
+  repo_name="$name"
+  [[ $name == "delta" ]] && repo_name="dlt"
+  REPOS[$name]=$(make_repo "$repo_name")
+  COMMITS[$name]=$(git -C "${REPOS[$name]}" rev-parse HEAD)
+done
+
+# The per-theme files an install asks for, as the registry publishes them.
+publish_entries() {
+  local theme
+
+  rm -rf "$CDN/v1/themes"
+  mkdir -p "$CDN/v1/themes"
+  jq -c '.themes[]' "$CDN/v1/catalog.json" | while IFS= read -r theme; do
+    printf '%s\n' "$theme" >"$CDN/v1/themes/$(jq -r .slug <<<"$theme").json"
+  done
+}
+
+write_catalog() {
+  local name
+  local filter=""
+
+  for name in alpha beta gamma delta; do
+    filter+="| sub(\"REPO_$name\"; \"file://${REPOS[$name]}\") "
+    filter+="| sub(\"COMMIT_$name\"; \"${COMMITS[$name]}\"; \"g\") "
+  done
+
+  for name in catalog.json catalog.min.json; do
+    jq --arg cdn "file://$CDN" "tojson | sub(\"CDN\"; \$cdn; \"g\") $filter | fromjson" \
+      "$FIXTURES/$name" >"$CDN/v1/$name"
+  done
+
+  publish_entries
+
+  for name in alpha beta gamma delta; do
+    mkdir -p "$CDN/v1/previews/$name/${COMMITS[$name]}"
+    printf 'fake %s 1200\n' "$name" >"$CDN/v1/previews/$name/${COMMITS[$name]}/1200.webp"
+    printf 'fake %s 480\n' "$name" >"$CDN/v1/previews/$name/${COMMITS[$name]}/480.webp"
+  done
+}
+
+forget_catalog() {
+  rm -rf "$XDG_CACHE_HOME/tahayvr.theme-marketplace"
+}
+
+cat >"$STUBS/omarchy-theme-set" <<'STUB'
+#!/bin/bash
+printf '%s' "$1" >"$HOME/.local/state/omarchy/current/theme.name"
+printf 'theme-set %s\n' "$1" >>"$TEST_CALLS"
+STUB
+cat >"$STUBS/omarchy-theme-refresh" <<'STUB'
+#!/bin/bash
+printf 'theme-refresh\n' >>"$TEST_CALLS"
+STUB
+chmod +x "$STUBS"/*
+
+export HOME="$HOME_DIR"
+export XDG_CACHE_HOME="$HOME_DIR/.cache"
+export XDG_CONFIG_HOME="$HOME_DIR/.config"
+export THEME_MARKETPLACE_CATALOG_URL="file://$CDN"
+export TEST_CALLS="$CALLS"
+export PATH="$STUBS:$OMARCHY_BIN:$PATH"
+: >"$CALLS"
+write_catalog
+
+calls() { cat "$CALLS"; }
+reset_calls() { : >"$CALLS"; }
+
+# --- the catalog ------------------------------------------------------------
+
+assert_equal "the minimal catalog lists every theme" \
+  "$(catalog | jq -r '[.themes[].slug] | join(" ")')" "alpha beta gamma delta"
+assert_equal "--entry reads the full entry" "$(catalog --entry beta | jq -r '.warnings[0]')" "IGNORED_ON_INSTALL"
+assert_equal "an unlisted name yields nothing" "$(catalog --entry nope)" ""
+
+output=$(THEME_MARKETPLACE_CATALOG_URL="file://$TMP/gone" bash "$PLUGIN/bin/theme-catalog" --refresh 2>&1 >/dev/null)
+assert_contains "an unreachable catalog falls back to the cache" "$output" "using the cached copy"
+
+assert_equal "previews are fetched and reported by name" \
+  "$(catalog --previews --size 480 alpha | cut -f1)" "alpha"
+
+forget_catalog
+if THEME_MARKETPLACE_CATALOG_URL="file://$TMP/gone" bash "$PLUGIN/bin/theme-catalog" >/dev/null 2>&1; then
+  fail "an unreachable catalog with no cache fails"
+fi
+pass "an unreachable catalog with no cache fails"
+
+# --- installing a listed theme ---------------------------------------------
+
+install_theme alpha >/dev/null
+assert_contains "installing a listed theme applies it" "$(calls)" "theme-set alpha"
+assert_equal "the working tree is the validated commit" \
+  "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
+assert_equal "the marker records the commit" "$(jq -r .commit "$THEMES/alpha/.marketplace")" "${COMMITS[alpha]}"
+assert_equal "the marker records the listed name" "$(jq -r .name "$THEMES/alpha/.marketplace")" "alpha"
+assert_equal "the marker does not dirty the clone" "$(git -C "$THEMES/alpha" status --porcelain)" ""
+
+(cd "$THEMES/alpha" && for file in colors.toml preview.png backgrounds/one.jpg backgrounds/intros/one.mp4 backgrounds/loops/one.mp4; do
+  [[ -f $file ]] || fail "the files Omarchy reads are checked out" "missing $file"
+done)
+pass "the files Omarchy reads are checked out"
+
+for unread in docs/screenshot.png backgrounds/notes.txt neovim.lua shell.lock.toml unlock.png icons.theme; do
+  [[ ! -e $THEMES/alpha/$unread ]] || fail "a theme repo's $unread is not checked out"
+done
+pass "what Omarchy never reads is left in the repo"
+
+assert_equal "the checkout stays restricted afterwards" "$(git -C "$THEMES/alpha" config core.sparseCheckout)" "true"
+
+# Every colour file Omarchy generates comes from colors.toml, so a listed
+# theme's own copy is never checked out. Derived from the installed Omarchy's
+# templates, so a new one upstream is covered without a change here.
+patterns=$(theme_files | sed 's|^/||' | grep -v '^!')
+shipped=()
+for tpl in "${OMARCHY_PATH:-/usr/share/omarchy}"/default/themed/*.tpl; do
+  generated=$(basename "$tpl" .tpl)
+  while IFS= read -r pattern; do
+    # shellcheck disable=SC2053
+    if [[ $generated == $pattern ]]; then
+      shipped+=("$generated")
+      break
+    fi
+  done <<<"$patterns"
+done
+# alacritty.toml is the one exception: a palette source for old themes, never staged.
+shipped=("${shipped[@]/alacritty.toml/}")
+[[ -z ${shipped[*]// /} ]] || fail "no colour file Omarchy generates is taken from a listed theme" "still checks out: ${shipped[*]}"
+pass "no colour file Omarchy generates is taken from a listed theme"
+
+# --- a listed name that is not what the repo derives to ------------------
+
+reset_calls
+install_theme delta >/dev/null 2>&1
+[[ -d $THEMES/delta && ! -e $THEMES/dlt ]] || fail "the directory is the listed name"
+pass "the directory is the listed name"
+assert_contains "the listed name is applied" "$(calls)" "theme-set delta"
+
+# --- refusals ---------------------------------------------------------------
+
+if install_theme not-a-theme >/dev/null 2>&1; then
+  fail "an unlisted name is refused"
+fi
+pass "an unlisted name is refused"
+
+if install_theme ../evil >/dev/null 2>&1 || install_theme "https://example.com/x.git" >/dev/null 2>&1; then
+  fail "anything but a theme name is refused"
+fi
+pass "anything but a theme name is refused"
+
+ln -s "$TMP" "$THEMES/gamma"
+if install_theme gamma >/dev/null 2>&1; then
+  fail "installing over a symlinked theme is refused"
+fi
+[[ -L $THEMES/gamma ]] || fail "the symlinked theme is left alone"
+pass "installing over a symlinked theme is refused"
+rm -f "$THEMES/gamma"
+
+mkdir -p "$THEMES/gamma"
+printf 'mine\n' >"$THEMES/gamma/colors.toml"
+if install_theme gamma >/dev/null 2>&1; then
+  fail "installing over the user's own copy of a theme is refused"
+fi
+assert_equal "the user's own copy is left as it was" "$(cat "$THEMES/gamma/colors.toml")" "mine"
+rm -rf "$THEMES/gamma"
+
+missing=$(jq '.themes |= map(if .slug == "gamma" then .commit = "0000000000000000000000000000000000000000" else . end)' "$CDN/v1/catalog.json")
+printf '%s' "$missing" >"$CDN/v1/catalog.json"
+publish_entries
+forget_catalog
+output=$(install_theme gamma 2>&1 || true)
+assert_contains "a missing validated commit refuses the install" "$output" "no longer has the commit"
+[[ ! -e $THEMES/gamma ]] || fail "a refused install leaves nothing behind"
+pass "a refused install leaves nothing behind"
+[[ -z $(compgen -G "$THEMES/.gamma.*") ]] || fail "a refused install leaves no staging folder"
+pass "a refused install leaves no staging folder"
+write_catalog
+forget_catalog
+
+# --- an install asks the registry for the theme directly --------------------
+
+catalog >/dev/null
+older=$(git -C "${REPOS[beta]}" rev-parse HEAD~1)
+jq --arg c "$older" '.commit = $c' "$CDN/v1/themes/beta.json" >"$TMP/beta.json"
+mv "$TMP/beta.json" "$CDN/v1/themes/beta.json"
+install_theme beta >/dev/null 2>&1
+assert_equal "an install uses the registry's latest word, not the cached catalog" \
+  "$(git -C "$THEMES/beta" rev-parse HEAD)" "$older"
+rm -rf "$THEMES/beta"
+
+rm -f "$CDN/v1/themes/beta.json"
+install_theme beta >/dev/null 2>&1
+assert_equal "without the theme's file, the cached catalog's commit is installed" \
+  "$(git -C "$THEMES/beta" rev-parse HEAD)" "${COMMITS[beta]}"
+rm -rf "$THEMES/beta"
+cp "$CDN/v1/themes/alpha.json" "$CDN/v1/themes/beta.json"
+assert_equal "a file naming another theme is not believed" "$(catalog --entry beta --live | jq -r .slug)" "beta"
+write_catalog
+forget_catalog
+
+# --- listing what came from the marketplace ---------------------------------
+
+# A theme cloned whole from a URL has no marker.
+git clone --quiet "file://${REPOS[gamma]}" "$THEMES/gamma"
+assert_equal "pinned themes are listed by their listed name" "$(pinned --names | sort | tr '\n' ' ')" "alpha delta "
+assert_equal "--commits pairs each with its commit" \
+  "$(pinned --commits | sort | head -1)" "alpha	${COMMITS[alpha]}"
+
+# --- updating ---------------------------------------------------------------
+
+older=$(git -C "${REPOS[alpha]}" rev-parse HEAD~1)
+git -C "$THEMES/alpha" checkout --quiet --detach "$older"
+jq --arg c "$older" '.commit = $c' "$THEMES/alpha/.marketplace" >"$TMP/m"
+mv "$TMP/m" "$THEMES/alpha/.marketplace"
+printf 'alpha' >"$HOME/.local/state/omarchy/current/theme.name"
+
+reset_calls
+output=$(update_themes 2>&1)
+assert_contains "an outdated pin moves forward" "$output" "${older:0:12} -> ${COMMITS[alpha]:0:12}"
+assert_equal "the working tree moved with it" "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
+assert_equal "the marker moved with it" "$(jq -r .commit "$THEMES/alpha/.marketplace")" "${COMMITS[alpha]}"
+assert_contains "the theme in use is restaged" "$(calls)" "theme-refresh"
+[[ $output != *"Updating: gamma"* ]] || fail "a theme cloned from a URL is left to omarchy theme update"
+pass "a theme cloned from a URL is left to omarchy theme update"
+
+reset_calls
+output=$(update_themes 2>&1)
+assert_contains "a current pin reports itself" "$output" "already at the validated commit"
+assert_equal "and nothing is restaged" "$(calls)" ""
+
+# Updating one theme by name, as the marketplace's Update button does.
+git -C "$THEMES/delta" checkout --quiet --detach "$(git -C "${REPOS[delta]}" rev-parse HEAD~1)"
+output=$(update_themes delta 2>&1)
+assert_contains "a theme can be updated by its listed name" "$output" "Updating: delta"
+[[ $output != *"Updating: alpha"* ]] || fail "and only that theme is touched"
+pass "and only that theme is touched"
+if update_themes gamma >/dev/null 2>&1; then
+  fail "a theme not from the marketplace cannot be updated by name"
+fi
+pass "a theme not from the marketplace cannot be updated by name"
+
+# A stale cached catalog must not move a theme back.
+stale_cache="$XDG_CACHE_HOME/tahayvr.theme-marketplace/catalog.json"
+catalog --full >/dev/null
+jq --arg c "$older" '.themes |= map(if .slug == "alpha" then .commit = $c else . end)' "$stale_cache" >"$TMP/stale"
+mv "$TMP/stale" "$stale_cache"
+update_themes >/dev/null 2>&1
+assert_equal "a stale cached catalog does not move a theme back" \
+  "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
+forget_catalog
+
+# A theme on its validated commit still takes the current file list.
+{ theme_files; printf '/docs/\n'; } | git -C "$THEMES/alpha" sparse-checkout set --no-cone --stdin
+[[ -f $THEMES/alpha/docs/screenshot.png ]] || fail "the looser list checks out docs/"
+update_themes >/dev/null 2>&1
+[[ ! -e $THEMES/alpha/docs ]] || fail "an unchanged commit takes the current file list"
+pass "an unchanged commit takes the current file list"
+
+forget_catalog
+output=$(THEME_MARKETPLACE_CATALOG_URL="file://$TMP/gone" bash "$PLUGIN/bin/theme-update" 2>&1 || true)
+assert_contains "an unreadable catalog is not a delisting" "$output" "could not read the marketplace"
+forget_catalog
+
+delisted=$(jq '.themes |= map(select(.slug != "alpha"))' "$CDN/v1/catalog.json")
+printf '%s' "$delisted" >"$CDN/v1/catalog.json"
+publish_entries
+assert_contains "a delisted theme is left alone" "$(update_themes 2>&1)" "no longer listed"
+write_catalog
+forget_catalog
+
+# --- a listed repo built to get past the allowlist --------------------------
+
+hostile=$(make_hostile_repo)
+
+list_hostile() {
+  local commit
+  local name
+
+  commit=$(git -C "$hostile" rev-parse HEAD)
+  for name in catalog.json catalog.min.json; do
+    jq --arg repo "file://$hostile" --arg commit "$commit" \
+      '.themes |= map(select(.slug != "hostile"))
+      | .themes += [{slug: "hostile", name: "Hostile", repo: $repo, commit: $commit,
+        mode: "dark", hue: "gray", author: "nobody", featured: false,
+        thumb: "unused/480.webp", colors: {}, warnings: [], ignored_on_install: []}]' \
+      "$CDN/v1/$name" >"$TMP/listed" && mv "$TMP/listed" "$CDN/v1/$name"
+  done
+  publish_entries
+  forget_catalog
+}
+
+list_hostile
+install_theme hostile >/dev/null 2>&1
+
+for smuggled in colors.toml/evil.sh README.md/evil.sh backgrounds/nested/evil.sh \
+  backgrounds/intros/evil.sh backgrounds/intros/deeper/real.mp4 install.sh; do
+  [[ ! -e $THEMES/hostile/$smuggled ]] || fail "a listed repo cannot smuggle $smuggled past the allowlist"
+done
+pass "nothing a listed repo smuggles is written to disk"
+
+assert_equal "what the theme legitimately ships is kept" \
+  "$(find "$THEMES/hostile" -path '*/.git' -prune -o -type f ! -name .marketplace -print |
+    sed "s|$THEMES/hostile/||" | sort | tr '\n' ' ')" "backgrounds/real.jpg "
+assert_equal "the clone is left clean enough to update" "$(git -C "$THEMES/hostile" status --porcelain)" ""
+
+printf 'payload\n' >"$hostile/postinstall.sh"
+printf 'payload\n' >"$hostile/colors.toml/later.lua"
+git -C "$hostile" -c user.email=t@e -c user.name=t add -A
+git -C "$hostile" -c user.email=t@e -c user.name=t commit --quiet -m "smuggle later"
+list_hostile
+
+update_themes hostile >/dev/null 2>&1
+assert_equal "a theme with smuggled files still moves to the new commit" \
+  "$(git -C "$THEMES/hostile" rev-parse HEAD)" "$(git -C "$hostile" rev-parse HEAD)"
+for smuggled in postinstall.sh colors.toml/later.lua; do
+  [[ ! -e $THEMES/hostile/$smuggled ]] || fail "an update cannot bring in $smuggled"
+done
+pass "what a later commit adds is held to the same list"
+
+echo "all marketplace tests passed"

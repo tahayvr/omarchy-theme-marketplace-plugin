@@ -1,0 +1,102 @@
+# Theme Marketplace for Omarchy
+
+Browse the community themes listed on [themes.omarchy.org](https://themes.omarchy.org), then install, switch to, update or remove one without leaving the desktop.
+
+![Theme Marketplace](preview.png)
+
+A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, licence and listing date. Filter by dark or light, featured, new or installed; sort by featured, newest, stars or name; type anywhere to search by name, artist or colour.
+
+## Install
+
+Needs Omarchy 4.6 or newer.
+
+```bash
+omarchy plugin add https://github.com/tahayvr/omarchy-theme-marketplace --enable
+```
+
+Enabling it puts a palette icon on the bar. Move it with `omarchy bar move tahayvr.theme-marketplace --section center`, or take it off the bar and use a keybinding instead.
+
+## Use
+
+Click the bar icon, or bind a key to:
+
+```bash
+omarchy-shell shell toggle tahayvr.theme-marketplace '{}'
+```
+
+For example, in `~/.config/hypr/bindings.lua` (pick a key that is free on your setup):
+
+```lua
+o.bind("SUPER + ALT + T", "Theme marketplace", "omarchy-shell shell toggle tahayvr.theme-marketplace '{}'")
+```
+
+The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"onlyNew":true}`, `{"installed":true}`, and `{"refresh":true}` to re-download the catalog first.
+
+| Keys | Action |
+| --- | --- |
+| Type | Search |
+| Arrow keys, Page Up/Down, Home/End | Move |
+| Enter (or double-click) | Install the theme, or switch to it if it is installed |
+| Ctrl+O | Open the theme's page on themes.omarchy.org |
+| Ctrl+S | Cycle the sort order |
+| Alt+1 to Alt+5 | Toggle Dark, Light, Featured, New, Installed |
+| Ctrl+R | Refresh the catalog |
+| Esc | Clear the search, then the filters, then close |
+
+## How themes are installed
+
+A listed theme is a stranger's repository picked off a wall of previews, so the marketplace installs it more carefully than `omarchy theme install <url>` does:
+
+- **Only colour and art is checked out.** The clone is a sparse, blobless checkout of `colors.toml`, `alacritty.toml`, `light.mode`, the preview image, licence and readme files, and the images and videos directly in `backgrounds/` (plus `backgrounds/intros/` and `backgrounds/loops/`). Scripts, Lua, editor configs and everything else never reach the disk, or even get downloaded. The list is in [`bin/theme-files`](bin/theme-files).
+- **It is pinned to the commit the marketplace validated.** The theme is checked out at that exact commit, not its branch, so nothing pushed after validation is installed. A repo that no longer has the commit is refused rather than installed at its latest.
+- **It installs under the listed name**, in `~/.config/omarchy/themes/<name>`, and a `.marketplace` marker beside it records the repo and commit (ignored by git and never staged by Omarchy).
+- **Your own copies are never touched.** A theme folder without the marker (one you cloned, made, or installed from a URL) or a symlink to your working copy is never installed over or removed from here; the marketplace labels it "Your copy".
+- **A failed install changes nothing.** The new copy is built beside the old one and swapped in only once it is pinned and marked.
+- Switching applies the theme with `omarchy-theme-set`, which still decides what may be staged out of any installed theme.
+
+## Updating
+
+A marketplace theme stays on its validated commit until it is moved on. When the registry has validated a newer commit, the theme's pane shows an **Update** button. To update every marketplace theme at once:
+
+```bash
+bash ~/.config/omarchy/plugins/tahayvr.theme-marketplace/bin/theme-update
+```
+
+`omarchy theme update` pulls each theme's branch, which a pinned theme deliberately is not on: it prints "You are not currently on a branch" for marketplace themes and leaves them as they are. That is expected; use the Update button or the command above for those.
+
+## What it runs
+
+Everything runs as you, from the plugin's `bin/` folder or Omarchy's own commands:
+
+| Command | What for |
+| --- | --- |
+| `bin/theme-catalog` | Downloads and caches the catalog and previews from `https://cdn.themes.omarchy.org` (`curl`), in `~/.cache/tahayvr.theme-marketplace/`, refreshed every six hours or with Ctrl+R |
+| `bin/theme-install <name>` | The install described above (`git`, `jq`, `omarchy-git-url-check`, `omarchy-theme-set`) |
+| `bin/theme-update [name]` | Moves marketplace themes to their newest validated commit (`git`, `jq`, `omarchy-theme-refresh`) |
+| `bin/theme-pinned` | Lists the themes installed from the marketplace |
+| `omarchy-theme-set`, `omarchy-theme-remove` | Switch to and remove a theme |
+| `omarchy-launch-browser` | Open a theme's page |
+
+Fetching a theme's own catalog entry at install time (`/v1/themes/<name>.json`) is how the marketplace counts installs; the request carries nothing about your machine.
+
+## Remove
+
+```bash
+omarchy plugin remove tahayvr.theme-marketplace
+```
+
+Themes you installed stay in `~/.config/omarchy/themes/` and keep working; remove them with `omarchy theme remove <name>`. The catalog cache is in `~/.cache/tahayvr.theme-marketplace/`.
+
+## Development
+
+```bash
+node tests/catalog.test.js
+bash tests/marketplace-test.sh
+omarchy plugin validate .
+```
+
+`tests/marketplace-test.sh` serves a fixture catalog over `file://` and installs from git repositories it creates, with `omarchy-theme-set` stubbed, so it never touches your themes.
+
+## Licence
+
+Apache-2.0

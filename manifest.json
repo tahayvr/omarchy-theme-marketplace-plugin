@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "tahayvr.theme-marketplace",
+  "name": "Theme Marketplace",
+  "version": "1.0.0",
+  "author": "Taha",
+  "license": "Apache-2.0",
+  "description": "Browse the Omarchy theme marketplace, then install, switch to, update or remove a theme without leaving the desktop.",
+  "kinds": [
+    "overlay",
+    "bar-widget"
+  ],
+  "keepLoaded": true,
+  "entryPoints": {
+    "overlay": "ThemeBrowser.qml",
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Theme Marketplace",
+    "description": "Opens the theme marketplace.",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "icon": ""
+    },
+    "schema": [
+      {
+        "key": "icon",
+        "type": "string",
+        "label": "Bar icon (a glyph; empty for the default)",
+        "defaultValue": ""
+      }
+    ]
+  }
+}
