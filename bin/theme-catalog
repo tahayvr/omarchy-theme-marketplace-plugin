@@ -104,19 +104,26 @@ print_previews() {
 
   [[ -n $requested ]] || return 0
 
-  while IFS=$'\t' read -r name commit url; do
-    [[ -n $name ]] || continue
+  # The slug and commit name a path under the cache and the download, so each
+  # is held to its shape, and the URL is built from them under the registry's
+  # own origin rather than taken from the catalog: an entry that does not fit
+  # gets no preview instead of a write or a request somewhere else.
+  while IFS=$'\t' read -r name commit; do
+    (LC_ALL=C; [[ $name =~ ^[a-z0-9_][a-z0-9._+-]*$ && $name != *..* &&
+      $commit =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]) || continue
+    url="$CATALOG_URL/v1/previews/$name/$commit/$SIZE.webp"
     dest="$CACHE_DIR/previews/$name/$commit-$SIZE.webp"
     if [[ -s $dest ]]; then
       printf '%s\t%s\n' "$name" "$dest"
     else
       pending+=("$dest" "$url")
     fi
-  done < <(jq -r --arg requested "$requested" --arg size "$SIZE" '
+  done < <(jq -r --arg requested "$requested" '
     ($requested | rtrimstr("\n") | split("\n")) as $want
     | .themes[]
     | select(.slug as $s | $want | index($s))
-    | [.slug, .commit, ((.thumb | rtrimstr("/480.webp")) + "/" + $size + ".webp")]
+    | select((.slug | type == "string") and (.commit | type == "string"))
+    | [.slug, .commit]
     | @tsv
   ' "$catalog")
 
@@ -127,7 +134,7 @@ print_previews() {
   printf '%s\0' "${pending[@]}" |
     xargs -0 -n 2 -P 8 bash -c '
       mkdir -p "${1%/*}"
-      if curl --silent --fail --location --max-time 30 --output "$1.tmp" "$2"; then
+      if curl --silent --fail --location --max-redirs 3 --proto-redir =https --max-time 30 --output "$1.tmp" "$2"; then
         mv -f "$1.tmp" "$1"
         name=${1%/*}
         printf "%s\t%s\n" "${name##*/}" "$1"

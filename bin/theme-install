@@ -28,6 +28,16 @@ looks_like_a_theme_name() {
   (LC_ALL=C; [[ $candidate =~ ^[a-z0-9_][a-z0-9._+-]*$ ]])
 }
 
+# The catalog's commit is checked out and fetched by name, so it must be an
+# object id: a branch or tag name would resolve to whatever it points at today,
+# not what the validator checked, and one starting with a dash would be read as
+# an option. Full SHA-1 or SHA-256 ids only.
+looks_like_a_commit() {
+  local candidate="$1"
+
+  (LC_ALL=C; [[ $candidate =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]])
+}
+
 # Only the files theme-files names are checked out, so a theme's scripts,
 # editor configs and CI never reach the disk. --filter=blob:none means they are
 # not downloaded either. The path is a fresh one to clone into, not the
@@ -101,6 +111,11 @@ install_from_catalog() {
   repo=$(jq -r '.repo' <<<"$entry")
   commit=$(jq -r '.commit' <<<"$entry")
 
+  if ! looks_like_a_commit "$commit"; then
+    echo "Error: the marketplace lists '$name' at '$commit', which is not a commit id."
+    return 1
+  fi
+
   # Refuse a URL that names a git option or a transport helper before cloning.
   omarchy-git-url-check "$repo" || return 1
 
@@ -141,8 +156,22 @@ install_from_catalog() {
   fi
 
   mark_theme "$staging/theme" "$name" "$repo" "$commit"
-  rm -rf "$path"
-  mv "$staging/theme" "$path"
+
+  # The installed copy is moved aside, not deleted, until the new one is in
+  # place, so a failed swap can put it back.
+  if [[ -e $path ]] && ! mv "$path" "$staging/previous"; then
+    rm -rf "$staging"
+    echo "Error: Could not move the installed copy of '$name' aside."
+    return 1
+  fi
+
+  if ! mv "$staging/theme" "$path"; then
+    [[ -e $staging/previous ]] && mv "$staging/previous" "$path"
+    rm -rf "$staging"
+    echo "Error: Could not put the new copy of '$name' in place; the installed one is unchanged."
+    return 1
+  fi
+
   rm -rf "$staging"
   omarchy-theme-set "$name"
 }

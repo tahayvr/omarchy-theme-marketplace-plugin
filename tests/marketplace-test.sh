@@ -189,6 +189,15 @@ assert_contains "an unreachable catalog falls back to the cache" "$output" "usin
 assert_equal "previews are fetched and reported by name" \
   "$(catalog --previews --size 480 alpha | cut -f1)" "alpha"
 
+# A slug that climbs out of the cache gets no preview, not a write elsewhere.
+escaping=$(jq '.themes |= map(if .slug == "alpha" then .slug = "../../escaped" else . end)' "$CDN/v1/catalog.min.json")
+printf '%s' "$escaping" >"$CDN/v1/catalog.min.json"
+forget_catalog
+assert_equal "a slug that is not a theme name gets no preview" "$(catalog --previews --size 480 ../../escaped 2>&1)" ""
+[[ -z $(find "$TMP" -name '*-480.webp*' -path '*escaped*') ]] || fail "a slug that is not a theme name writes nothing"
+pass "a slug that is not a theme name writes nothing"
+write_catalog
+
 forget_catalog
 if THEME_MARKETPLACE_CATALOG_URL="file://$TMP/gone" bash "$PLUGIN/bin/theme-catalog" >/dev/null 2>&1; then
   fail "an unreachable catalog with no cache fails"
@@ -283,6 +292,19 @@ assert_contains "a missing validated commit refuses the install" "$output" "no l
 pass "a refused install leaves nothing behind"
 [[ -z $(compgen -G "$THEMES/.gamma.*") ]] || fail "a refused install leaves no staging folder"
 pass "a refused install leaves no staging folder"
+write_catalog
+forget_catalog
+
+# A branch name resolves to whatever the branch holds today, not what was
+# validated, so only a full object id is accepted as the commit.
+branch=$(jq '.themes |= map(if .slug == "gamma" then .commit = "HEAD" else . end)' "$CDN/v1/catalog.json")
+printf '%s' "$branch" >"$CDN/v1/catalog.json"
+publish_entries
+forget_catalog
+output=$(install_theme gamma 2>&1 || true)
+assert_contains "a catalog commit that is not an object id refuses the install" "$output" "not a commit id"
+[[ ! -e $THEMES/gamma ]] || fail "a ref instead of a commit installs nothing"
+pass "a ref instead of a commit installs nothing"
 write_catalog
 forget_catalog
 
