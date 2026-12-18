@@ -2,6 +2,12 @@
 
 A third-party Omarchy shell plugin (id `tahayvr.theme-marketplace`, Apache-2.0, author Taha) that browses the theme marketplace at themes.omarchy.org and installs, switches, updates and removes themes. It is a standalone port of the first-class `omarchy.theme-browser` plugin from the omarchy `theme-marketplace` branch (`~/dev/omarchy`, unmerged), and must keep working on a stock Omarchy 4.6+ install without any of that branch's code.
 
+## Repository and releases
+
+- Repository: https://github.com/tahayvr/omarchy-theme-marketplace-plugin (branch `main`); the README's install command points here.
+- Released: [v1.0.0](https://github.com/tahayvr/omarchy-theme-marketplace-plugin/releases/tag/v1.0.0), an annotated tag on `main` with a GitHub release. Submitted to the Omarchy plugin marketplace by the owner.
+- A release: bump `version` in `manifest.json`, run `omarchy plugin validate .` and both test suites, commit, tag `vX.Y.Z` (annotated), push `main` and the tag, then `gh release create vX.Y.Z --verify-tag`. Only when the owner asks; never move a published tag without asking.
+
 ## Layout
 
 | Path | What |
@@ -24,4 +30,4 @@ A third-party Omarchy shell plugin (id `tahayvr.theme-marketplace`, Apache-2.0, 
 - Only rely on commands in Omarchy 4.6.1 (`omarchy-theme-set`, `omarchy-theme-remove`, `omarchy-theme-refresh`, `omarchy-git-url-check`, `omarchy-launch-browser`).
 - Never install, switch or update the owner's real themes in a check; the tests stub `omarchy-theme-set`.
 - Install for the owner as a copy (no symlinks in plugin folders): `rsync -a --delete --exclude .git --exclude tests ./ ~/.config/omarchy/plugins/tahayvr.theme-marketplace/`, then `omarchy-shell shell summon tahayvr.theme-marketplace '{}'`.
-- Commit messages: plain and descriptive, no attribution trailers. Never push.
+- Commit messages: plain and descriptive, no attribution trailers. Push, tag or release only when the owner asks.
