@@ -165,10 +165,20 @@ install_from_catalog() {
     return 1
   fi
 
+  # If the new copy cannot go in, the old one goes back. Staging is removed only
+  # once nothing in it is the user's last copy: a rollback that fails leaves it
+  # where it is and says where.
   if ! mv "$staging/theme" "$path"; then
-    [[ -e $staging/previous ]] && mv "$staging/previous" "$path"
-    rm -rf "$staging"
-    echo "Error: Could not put the new copy of '$name' in place; the installed one is unchanged."
+    if [[ ! -e $staging/previous ]]; then
+      rm -rf "$staging"
+      echo "Error: Could not put '$name' in place."
+    elif mv "$staging/previous" "$path"; then
+      rm -rf "$staging"
+      echo "Error: Could not put the new copy of '$name' in place; the installed one is unchanged."
+    else
+      echo "Error: Could not put the new copy of '$name' in place, nor move the installed one back."
+      echo "The installed copy is kept at $staging/previous. Move it back with: mv '$staging/previous' '$path'"
+    fi
     return 1
   fi
 

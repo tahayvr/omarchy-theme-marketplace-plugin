@@ -246,6 +246,25 @@ shipped=("${shipped[@]/alacritty.toml/}")
 [[ -z ${shipped[*]// /} ]] || fail "no colour file Omarchy generates is taken from a listed theme" "still checks out: ${shipped[*]}"
 pass "no colour file Omarchy generates is taken from a listed theme"
 
+# A swap that fails and cannot be undone keeps the old copy rather than
+# cleaning it away with the staging folder. Every move onto the theme's own
+# path fails here, so both the new copy and the rollback are refused.
+NO_MV="$TMP/no-mv"
+mkdir -p "$NO_MV"
+cat >"$NO_MV/mv" <<STUB
+#!/bin/bash
+[[ \${!#} == "$THEMES/alpha" ]] && exit 1
+exec /usr/bin/mv "\$@"
+STUB
+chmod +x "$NO_MV/mv"
+output=$(PATH="$NO_MV:$PATH" install_theme alpha 2>&1 || true)
+assert_contains "a failed rollback says where the old copy is" "$output" "is kept at"
+kept=$(compgen -G "$THEMES/.alpha.*/previous")
+[[ -f $kept/.marketplace ]] || fail "a failed rollback keeps the old copy"
+pass "a failed rollback keeps the old copy"
+mv "$kept" "$THEMES/alpha"
+rm -rf "${kept%/previous}"
+
 # --- a listed name that is not what the repo derives to ------------------
 
 reset_calls
