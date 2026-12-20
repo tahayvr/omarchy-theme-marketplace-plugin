@@ -36,7 +36,7 @@ Item {
 
   property bool opened: false
   property var filters: ThemeCatalog.emptyFilters()
-  property string sort: "featured"
+  property string sort: "stars"
   property int selectedIndex: 0
   // A still pointer gets hover events whenever tiles move under it, and each
   // would steal the selection from the arrow keys. Only real movement claims

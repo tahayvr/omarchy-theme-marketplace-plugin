@@ -67,9 +67,9 @@ assertEqual(themes[1].introCount + ' ' + themes[1].loopCount, '0 0', 'a theme wi
 
 const empty = Catalog.emptyFilters()
 
-// Featured first while nobody is searching, then alphabetical.
+// Most starred first unless another order is asked for.
 assertEqual(names(Catalog.filterThemes(themes, empty, [], today)), 'alpha beta',
-  'an unsearched list puts the featured themes first')
+  'the default order is by stars')
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: 'light' }, [], today)), 'beta',
   'searching matches the display name')
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: 'ADA' }, [], today)), 'alpha',
@@ -86,13 +86,14 @@ assertEqual(names(Catalog.filterThemes(themes, { ...empty, onlyNew: true }, [], 
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, installed: true }, ['beta'], today)), 'beta',
   'installed reads the names the markers carry')
 
-// A chosen order holds over the featured-first default.
+// Being featured no longer moves a theme up the list.
 const betaFeatured = themes.map(t => ({ ...t, featured: t.name === 'beta' }))
-assertEqual(names(Catalog.filterThemes(betaFeatured, empty, [], today)), 'beta alpha',
-  'the default order puts the featured theme first')
-assertEqual(names(Catalog.filterThemes(betaFeatured, empty, [], today, 'stars')), 'alpha beta',
-  'sorting by stars ignores which theme is featured')
-assertEqual(Catalog.nextSort('name'), 'featured', 'the sort control cycles back to the start')
+assertEqual(names(Catalog.filterThemes(betaFeatured, empty, [], today)), 'alpha beta',
+  'the default order ignores which theme is featured')
+assertEqual(names(Catalog.filterThemes(betaFeatured, empty, [], today, 'featured')), 'alpha beta',
+  'an order that is no longer offered falls back to stars')
+assertEqual(Catalog.nextSort('name'), 'stars', 'the sort control cycles back to the start')
+assertEqual(Catalog.nextSort('stars'), 'newest', 'and on from the default')
 
 // The number beside a filter is what turning it on would leave, given the rest.
 assertEqual(Catalog.countWith(themes, { ...empty, featured: true }, [], { light: true }, today), 0,
@@ -219,15 +220,13 @@ assertEqual(slugs(Catalog.parseCollections(doc, new Date('2027-01-06T00:00:00Z')
 assertEqual(Catalog.parseCollections('{"collections": 4}').length, 0, 'collections of the wrong shape are none')
 
 const collections = Catalog.parseCollections(doc, new Date('2026-12-20T00:00:00Z'))
-assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'winter' }, [], today, 'featured', collections)), 'beta',
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'winter' }, [], today, 'stars', collections)), 'beta',
   'a collection leaves only its themes')
-assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'pair' }, [], today, 'featured', collections)), 'beta alpha',
-  'in the order its curators gave them')
-assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'pair' }, [], today, 'name', collections)), 'alpha beta',
-  'unless another order is asked for')
-assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'pair', dark: true }, [], today, 'featured', collections)), 'alpha',
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'pair' }, [], today, 'stars', collections)), 'alpha beta',
+  'in the order the sort asks for')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'pair', dark: true }, [], today, 'stars', collections)), 'alpha',
   'a collection combines with the other filters')
-assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'unknown' }, [], today, 'featured', collections)), 'alpha beta',
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'unknown' }, [], today, 'stars', collections)), 'alpha beta',
   'a collection that is not offered narrows nothing')
 assertEqual(Catalog.countWith(themes, empty, [], { collection: 'winter' }, today, collections), 1,
   'a collection is counted like any filter')

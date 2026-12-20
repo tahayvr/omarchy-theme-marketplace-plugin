@@ -356,7 +356,7 @@ function passes(theme, filters, installed, today, members) {
 }
 
 // The orders the browser offers, in the order its sort control cycles them.
-var SORTS = ["featured", "newest", "stars", "name"]
+var SORTS = ["stars", "newest", "name"]
 
 function nextSort(sort) {
   var i = SORTS.indexOf(sort)
@@ -366,9 +366,8 @@ function nextSort(sort) {
 function sortLabel(sort, tr) {
   var t = translator(tr)
   if (sort === "newest") return t("sortNewest", "Newest")
-  if (sort === "stars") return t("sortStars", "Most starred")
   if (sort === "name") return t("sortName", "A\u2013Z")
-  return t("sortFeatured", "Featured first")
+  return t("sortStars", "Most starred")
 }
 
 function byTitle(a, b) {
@@ -377,16 +376,11 @@ function byTitle(a, b) {
   return x < y ? -1 : x > y ? 1 : 0
 }
 
-// Featured first on an unsearched list; once someone is typing, plain
-// alphabetical is easier to scan. The other orders hold whatever the search.
-function compareFor(sort, searching) {
+// Most starred unless another order is asked for; ties fall back to the title.
+function compareFor(sort) {
   if (sort === "newest") return function(a, b) { return a.addedAt < b.addedAt ? 1 : a.addedAt > b.addedAt ? -1 : byTitle(a, b) }
-  if (sort === "stars") return function(a, b) { return (b.stars - a.stars) || byTitle(a, b) }
   if (sort === "name") return byTitle
-  return function(a, b) {
-    if (!searching && a.featured !== b.featured) return a.featured ? -1 : 1
-    return byTitle(a, b)
-  }
+  return function(a, b) { return (b.stars - a.stars) || byTitle(a, b) }
 }
 
 // How many themes would show with `patch` laid over the current filters: the
@@ -501,12 +495,8 @@ function filterThemes(themes, filters, installedNames, today, sort, collections)
     // A colour search reads closest first, whatever the sort.
     var distances = picked.distances
     out.sort(function(a, b) { return (distances[a.name] - distances[b.name]) || byTitle(a, b) })
-  } else if (picked.members && !picked.searching && (sort || "featured") === "featured") {
-    // A collection keeps the order its curators gave it.
-    var members = picked.members
-    out.sort(function(a, b) { return members[a.name] - members[b.name] })
   } else {
-    out.sort(compareFor(sort, picked.searching))
+    out.sort(compareFor(sort))
   }
 
   return out
