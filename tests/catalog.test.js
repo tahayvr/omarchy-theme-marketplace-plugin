@@ -143,4 +143,129 @@ assertEqual(Catalog.parseCatalog('{"themes": [').length, 0, 'malformed JSON pars
 assertEqual(Catalog.parseCatalog('').length, 0, 'an empty body parses to nothing')
 assertEqual(Catalog.parseCatalog('{"generated_at":"x"}').length, 0, 'a catalog with no themes parses to nothing')
 
+// ---------------------------------------------------------------- colours
+//
+// A colour typed into the search finds the themes whose accent sits near it,
+// closest first. A colour's name finds the themes of that hue.
+assertEqual(Catalog.parseHex('#F80'), '#ff8800', 'three digits widen to six')
+assertEqual(Catalog.parseHex('#ff8800'), '#ff8800', 'six digits are taken as they are')
+assertEqual(Catalog.parseHex('#ff88'), null, 'four digits are not a colour')
+assertEqual(Catalog.parseHex('orange'), null, 'a word is not a hex colour')
+
+assertEqual(Catalog.searchColor('#3355ff'), '#3355ff', 'a hex code in the search is its colour')
+assertEqual(Catalog.searchColor('dune #c62'), '#cc6622', 'a colour can sit beside words')
+assertEqual(Catalog.searchColor('#33'), '', 'a half-typed colour is not one yet')
+assertEqual(Catalog.searchColor('facade'), '', 'a word made of hex digits is still a word')
+
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: '#3355ff' }, [], today)), 'alpha',
+  'a hex code finds the theme with that accent')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: '#3050f8' }, [], today)), 'alpha',
+  'a colour near an accent finds it')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: '#00ff00' }, [], today)), '',
+  'a colour near no accent finds nothing')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: '#33' }, [], today)), 'alpha beta',
+  'a half-typed colour narrows nothing')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: 'beta #3355ff' }, [], today)), '',
+  'words and a colour both have to hold')
+
+const shades = Catalog.parseCatalog(JSON.stringify({ themes: [
+  { slug: 'far', name: 'A Far', colors: { accent: '#4466ee' } },
+  { slug: 'exact', name: 'Z Exact', colors: { accent: '#3355ff' } },
+  { slug: 'bare', name: 'Bare' }
+] }))
+assertEqual(names(Catalog.filterThemes(shades, { ...empty, search: '#3355ff' }, [], today, 'name')), 'exact far',
+  'a colour search reads closest first, whatever the sort, and skips a theme with no accent')
+
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: 'navy' }, [], today)), 'alpha',
+  'another name for a hue finds its themes')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: 'light amber' }, [], today)), 'beta',
+  'every word has to be found, in any order')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: 'alpha amber' }, [], today)), '',
+  'a word that is not found rules the theme out')
+
+const tagged = Catalog.parseCatalog(JSON.stringify({ themes: [
+  { slug: 'eva', name: 'Unit', tags: ['anime', 7] }, { slug: 'plain', name: 'Plain' }
+] }))
+assertEqual(names(Catalog.filterThemes(tagged, { ...empty, search: 'anime' }, [], today)), 'eva',
+  'searching matches a tag')
+
+// ------------------------------------------------------------ collections
+const withCollections = JSON.stringify({
+  generated_at: 'stamp',
+  collections: [
+    { slug: 'featured', title: 'Featured', home: true, themes: ['alpha'] },
+    { slug: 'winter', title: 'Winter Collection', description: 'Snow.', from: '12-01', until: '01-05', themes: ['beta'] },
+    { slug: 'pair', title: 'A pair', themes: ['beta', 'alpha', 'gone'] },
+    { slug: 'hollow', title: 'Hollow', themes: [] },
+    { title: 'No slug' }
+  ],
+  themes: JSON.parse(raw).themes
+})
+
+const doc = Catalog.readCatalog(withCollections)
+assertEqual(names(Catalog.parseCatalog(doc)), 'beta alpha', 'a catalog read once parses the same')
+assertEqual(Catalog.generatedAt(doc), 'stamp', 'and still says when it was built')
+assertEqual(Catalog.readCatalog('{"themes": ['), null, 'a malformed catalog reads as nothing')
+
+const slugs = list => list.map(c => c.slug).join(' ')
+assertEqual(slugs(Catalog.parseCollections(doc, today)), 'pair',
+  'Featured has its own filter, and a seasonal collection waits for its season')
+assertEqual(slugs(Catalog.parseCollections(doc, new Date('2026-12-20T00:00:00Z'))), 'winter pair',
+  'a seasonal collection is offered inside its dates')
+assertEqual(slugs(Catalog.parseCollections(doc, new Date('2027-01-03T00:00:00Z'))), 'winter pair',
+  'a season may run over the new year')
+assertEqual(slugs(Catalog.parseCollections(doc, new Date('2027-01-06T00:00:00Z'))), 'pair',
+  'and ends the day after its last')
+assertEqual(Catalog.parseCollections('{"collections": 4}').length, 0, 'collections of the wrong shape are none')
+
+const collections = Catalog.parseCollections(doc, new Date('2026-12-20T00:00:00Z'))
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'winter' }, [], today, 'featured', collections)), 'beta',
+  'a collection leaves only its themes')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'pair' }, [], today, 'featured', collections)), 'beta alpha',
+  'in the order its curators gave them')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'pair' }, [], today, 'name', collections)), 'alpha beta',
+  'unless another order is asked for')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'pair', dark: true }, [], today, 'featured', collections)), 'alpha',
+  'a collection combines with the other filters')
+assertEqual(names(Catalog.filterThemes(themes, { ...empty, collection: 'unknown' }, [], today, 'featured', collections)), 'alpha beta',
+  'a collection that is not offered narrows nothing')
+assertEqual(Catalog.countWith(themes, empty, [], { collection: 'winter' }, today, collections), 1,
+  'a collection is counted like any filter')
+assertEqual(Catalog.activeCount({ ...empty, collection: 'pair' }), 1, 'a collection counts as an active filter')
+assertEqual(Catalog.filtersFromPayload({ collection: 'winter' }).collection, 'winter', 'the payload can name a collection')
+
+assertEqual(Catalog.nextCollection(collections, '', 1), 'winter', 'Tab leaves All for the first collection')
+assertEqual(Catalog.nextCollection(collections, 'pair', 1), '', 'and comes back round to All')
+assertEqual(Catalog.nextCollection(collections, '', -1), 'pair', 'Shift+Tab walks the other way')
+
+// The filter bar's numbers come from one walk; each has to be what turning
+// that one filter on would leave, whatever else is already on.
+const mixed = Catalog.parseCatalog(JSON.stringify({ themes: [
+  { slug: 'a', name: 'A', mode: 'dark', hue: 'blue', featured: true, added_at: recently, colors: { accent: '#3355ff' } },
+  { slug: 'b', name: 'B', mode: 'light', hue: 'orange', featured: false, added_at: longAgo, colors: { accent: '#cc6622' } },
+  { slug: 'c', name: 'C', mode: 'dark', hue: 'orange', featured: false, added_at: recently, tags: ['warm'] },
+  { slug: 'd', name: 'D', mode: 'light', hue: 'blue', featured: true, added_at: longAgo, colors: { accent: '#3050f8' } },
+  { slug: 'e', name: 'E', mode: '', hue: 'gray' }
+] }))
+const offered = [{ slug: 'one', themes: ['a', 'b', 'e'] }, { slug: 'two', themes: ['c', 'd', 'a'] }]
+const have = ['a', 'c', 'elsewhere']
+let combos = 0
+for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
+  for (const collection of ['', 'one', 'two', 'gone']) {
+    for (let bits = 0; bits < 32; bits++) {
+      const f = { ...empty, search, collection, hue: bits & 16 ? 'blue' : '',
+        dark: (bits & 3) === 1, light: (bits & 3) === 2, featured: !!(bits & 4), onlyNew: !!(bits & 8), installed: (bits & 3) === 3 }
+      const one = patch => Catalog.countWith(mixed, f, have, patch, today, offered)
+      const expected = {
+        all: one({ dark: false, light: false }), dark: one({ dark: true, light: false }), light: one({ dark: false, light: true }),
+        featured: one({ featured: true }), onlyNew: one({ onlyNew: true }), installed: one({ installed: true }),
+        collections: { '': one({ collection: '' }), one: one({ collection: 'one' }), two: one({ collection: 'two' }) }
+      }
+      nodeAssert.deepStrictEqual(Catalog.counts(mixed, f, have, today, offered), expected, 'counts for ' + JSON.stringify(f))
+      combos++
+    }
+  }
+}
+assert(combos === 640, 'one walk counts what each filter would leave, across every combination')
+
 console.log(`ok - ${passed} catalog assertions`)

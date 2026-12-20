@@ -4,7 +4,7 @@ Browse the community themes listed on [themes.omarchy.org](https://themes.omarch
 
 ![Theme Marketplace](preview.png)
 
-A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, licence and listing date. Filter by dark or light, featured, new or installed; sort by featured, newest, stars or name; type anywhere to search by name, artist or colour.
+A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, licence and listing date. Filter by dark or light, featured, new or installed; sort by featured, newest, stars or name; type anywhere to search by name, artist, tag or colour. A colour can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid.
 
 ## Install
 
@@ -30,7 +30,7 @@ For example, in `~/.config/hypr/bindings.lua` (pick a key that is free on your s
 o.bind("SUPER + ALT + T", "Theme marketplace", "omarchy-shell shell toggle tahayvr.theme-marketplace '{}'")
 ```
 
-The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"onlyNew":true}`, `{"installed":true}`, and `{"refresh":true}` to re-download the catalog first.
+The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"search":"#ff8800"}`, `{"collection":"winter"}`, `{"onlyNew":true}`, `{"installed":true}`, and `{"refresh":true}` to re-download the catalog first.
 
 | Keys | Action |
 | --- | --- |
@@ -40,6 +40,8 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 | Ctrl+O | Open the theme's page on themes.omarchy.org |
 | Ctrl+U | Update the theme to its newest validated commit (when the Update button shows) |
 | Ctrl+S | Cycle the sort order |
+| Tab, Shift+Tab | Step through the collections |
+| Ctrl+L | Find themes coloured like the selected one |
 | Alt+1 to Alt+5 | Toggle Dark, Light, Featured, New, Installed |
 | Ctrl+R | Refresh the catalog |
 | Esc | Clear the search, then the filters, then close |

@@ -14,7 +14,8 @@ import "ThemeCatalog.js" as ThemeCatalog
 //
 // Open it with the bar icon, or from a keybinding:
 //   omarchy-shell shell toggle tahayvr.theme-marketplace '{}'
-// The payload can preset the filters, e.g. '{"light":true,"search":"dune"}'.
+// The payload can preset the filters, e.g. '{"light":true,"search":"dune"}',
+// '{"search":"#ff8800"}' for a colour or '{"collection":"winter"}'.
 Item {
   id: root
 
@@ -54,6 +55,12 @@ Item {
 
   property var themes: []
   property var filtered: []
+  // The curators' collections that are in season, from the same catalog.
+  property var collections: []
+  property var collectionCounts: ({})
+  readonly property var currentCollection: ThemeCatalog.collectionBySlug(collections, filters.collection)
+  // The colour the search asks for, "#rrggbb", when it asks for one.
+  readonly property string searchColor: ThemeCatalog.searchColor(filters.search)
   property var installedNames: []
   // The commit each marketplace theme is pinned to, by its listed name, so a
   // theme the registry has validated a newer commit of can offer an update.
@@ -69,6 +76,15 @@ Item {
   // revision counter instead.
   property var previewPaths: ({})
   property int previewRevision: 0
+  // Tiles already asked for since the catalog was last read, by name and
+  // commit, so a tile that could not be fetched is not asked for on every
+  // scroll.
+  property var tilesAsked: ({})
+  property bool tilesWanted: false
+  // When the catalog in memory was read. The browser stays loaded between
+  // opens, so one read a moment ago is shown again rather than read again.
+  property double catalogReadAt: 0
+  readonly property int catalogKeepMs: 15 * 60 * 1000
 
   // One install, switch or removal at a time; the pane shows which theme it is
   // for, so moving the selection meanwhile does not lose track of it.
@@ -151,6 +167,8 @@ Item {
     { keys: "↑ ↓ ← →", action: strings.t("hintMove") },
     { keys: "Enter", action: strings.t("hintPrimary") },
     { keys: "Ctrl+O", action: strings.t("hintOpenPage") },
+    { keys: "Tab", action: strings.t("hintCollections") },
+    { keys: "Ctrl+L", action: strings.t("hintSimilar") },
     { keys: "Ctrl+S", action: strings.t("hintSort") },
     { keys: "Alt+1–5", action: strings.t("hintFilters") },
     { keys: "Ctrl+R", action: strings.t("hintRefresh") },
@@ -219,6 +237,15 @@ Item {
       root.catalogWarning = ""
       root.statusMessage = strings.t("refreshing")
       statusTimer.stop()
+    } else if (root.themes.length > 0 && !catalogProc.running
+        && Date.now() - root.catalogReadAt < root.catalogKeepMs) {
+      // The catalog read a few minutes ago is still the catalog: the registry
+      // rebuilds every six hours. Only what is installed is asked again.
+      root.loading = false
+      root.rebuild()
+      root.scrollToSelection()
+      root.requestTiles()
+      return
     }
 
     // The full catalog: it carries the description, licence and dates the
@@ -231,9 +258,13 @@ Item {
   function loadCatalog(raw) {
     var previous = root.generatedAt
 
-    root.themes = ThemeCatalog.parseCatalog(raw)
-    root.generatedAt = ThemeCatalog.generatedAt(raw)
+    var doc = ThemeCatalog.readCatalog(raw)
+    root.themes = ThemeCatalog.parseCatalog(doc)
+    root.collections = ThemeCatalog.parseCollections(doc)
+    root.generatedAt = ThemeCatalog.generatedAt(doc)
     root.loading = false
+    root.catalogReadAt = Date.now()
+    root.tilesAsked = ({})
 
     if (root.themes.length === 0) {
       root.loadError = strings.t("unreadable")
@@ -287,7 +318,7 @@ Item {
   function rebuild() {
     var previous = root.current ? root.current.name : ""
     var before = root.selectedIndex
-    root.filtered = ThemeCatalog.filterThemes(root.themes, root.filters, root.localNames, undefined, root.sort)
+    root.filtered = ThemeCatalog.filterThemes(root.themes, root.filters, root.localNames, undefined, root.sort, root.collections)
     root.recount()
 
     // Keep the selection on the same theme when it survived the change.
@@ -303,21 +334,13 @@ Item {
     // The catalog and the installed list arrive separately; a rebuild from the
     // second must not scroll the grid out from under the reader.
     if (root.selectedIndex !== before) root.scrollToSelection()
+    tileTimer.restart()
   }
 
   function recount() {
-    function count(patch) {
-      return ThemeCatalog.countWith(root.themes, root.filters, root.localNames, patch)
-    }
-
-    root.counts = {
-      all: count({ dark: false, light: false }),
-      dark: count({ dark: true, light: false }),
-      light: count({ dark: false, light: true }),
-      featured: count({ featured: true }),
-      onlyNew: count({ onlyNew: true }),
-      installed: count({ installed: true })
-    }
+    var c = ThemeCatalog.counts(root.themes, root.filters, root.localNames, undefined, root.collections)
+    root.collectionCounts = c.collections
+    root.counts = c
   }
 
   function scrollToSelection() {
@@ -326,14 +349,42 @@ Item {
     })
   }
 
-  // Tiles are asked for in one batch and land as they arrive; the large preview
-  // is only fetched for the theme being read.
+  // Only the tiles on screen, and a few rows either side for the scroll that
+  // comes next, are asked for: a catalog of hundreds would otherwise download
+  // every preview the first time it opens and stat every one each time after.
+  // One batch runs at a time; what scrolls into view meanwhile waits for it.
   function requestTiles() {
+    if (!root.opened || root.filtered.length === 0) return
+    if (tileProc.running) {
+      root.tilesWanted = true
+      return
+    }
+
+    var rows = Math.max(3, Math.ceil(grid.height / root.cellHeight))
+    var firstRow = Math.max(0, Math.floor(grid.contentY / root.cellHeight) - 2)
+    var first = firstRow * root.columns
+    var last = Math.min(root.filtered.length, (firstRow + rows + 6) * root.columns)
     var names = []
-    for (var i = 0; i < root.themes.length; i++) names.push(root.themes[i].name)
+
+    for (var i = first; i < last; i++) {
+      var theme = root.filtered[i]
+      var key = theme.name + "@" + theme.commit
+      if (root.tilesAsked[key]) continue
+      root.tilesAsked[key] = true
+      names.push(theme.name)
+    }
+
+    root.tilesWanted = false
     if (names.length === 0) return
     tileProc.command = root.script("theme-catalog").concat(["--previews", "--size", "480"]).concat(names)
     tileProc.running = true
+  }
+
+  // A scroll or a keystroke asks once it settles, not at every step of it.
+  Timer {
+    id: tileTimer
+    interval: 60
+    onTriggered: root.requestTiles()
   }
 
   // The large preview is held per theme, and a theme that moved to a new
@@ -354,7 +405,15 @@ Item {
     var parts = String(line || "").split("\t")
     if (parts.length < 2 || !parts[0]) return
     root.previewPaths[prefix + parts[0]] = "file://" + parts[1]
-    root.previewRevision++
+    previewFlush.start()
+  }
+
+  // Previews land a line at a time, and every tile's picture hangs off the
+  // revision: one bump for a burst of them, not one each.
+  Timer {
+    id: previewFlush
+    interval: 40
+    onTriggered: root.previewRevision++
   }
 
   function tileFor(name) {
@@ -452,6 +511,29 @@ Item {
     filters.light = mode === "light"
     root.filters = filters
     root.rebuild()
+  }
+
+  function setCollection(slug) {
+    var filters = {}
+    for (var key in root.filters) filters[key] = root.filters[key]
+    filters.collection = slug
+    root.filters = filters
+    root.rebuild()
+    root.scrollToSelection()
+  }
+
+  function cycleCollection(delta) {
+    if (root.collections.length === 0) return
+    root.setCollection(ThemeCatalog.nextCollection(root.collections, root.filters.collection, delta))
+  }
+
+  // Themes coloured like this one: its accent goes into the search, where it
+  // can be read, edited and cleared like any other.
+  function searchByColor(color) {
+    var hex = ThemeCatalog.parseHex(color)
+    if (!hex) return
+    root.setSearch(hex)
+    root.scrollToSelection()
   }
 
   function cycleSort() {
@@ -596,6 +678,7 @@ Item {
 
   Process {
     id: tileProc
+    onExited: if (root.tilesWanted) tileTimer.restart()
     stdout: SplitParser {
       onRead: function(line) { root.notePreview(line, "tile:") }
     }
@@ -659,6 +742,12 @@ Item {
             if (root.filters.search) root.setSearch("")
             else if (ThemeCatalog.activeCount(root.filters) > 0) root.clearFilters()
             else root.dismiss()
+          } else if (event.key === Qt.Key_Tab) {
+            root.cycleCollection(1)
+          } else if (event.key === Qt.Key_Backtab) {
+            root.cycleCollection(-1)
+          } else if (event.key === Qt.Key_L && (event.modifiers & Qt.ControlModifier)) {
+            if (root.current) root.searchByColor(root.current.accent)
           } else if (Util.editsFilter(event, root.filters.search)) {
             root.setSearch(Util.editedFilter(event, root.filters.search))
           } else if (Util.readingKey(event) === Qt.Key_Left) {
@@ -769,7 +858,8 @@ Item {
               anchors.left: searchGlyph.right
               anchors.leftMargin: Style.spacing.lg
               anchors.verticalCenter: parent.verticalCenter
-              width: Math.min(implicitWidth, parent.width - searchGlyph.width - Style.spacing.xl * 3)
+              width: Math.min(implicitWidth, parent.width - searchGlyph.width - Style.spacing.xl * 3
+                - (searchSwatch.visible ? searchSwatch.width + Style.spacing.xl : 0))
               text: root.filters.search || strings.t("searchPlaceholder")
               color: root.foreground
               opacity: root.filters.search ? 1 : 0.55
@@ -786,6 +876,21 @@ Item {
               width: Math.max(1, Style.space(2))
               height: Style.font.subtitle + Style.spacing.xs
               color: root.accent
+            }
+
+            // The colour being searched for, so a hex code can be seen.
+            Rectangle {
+              id: searchSwatch
+              visible: root.searchColor !== ""
+              anchors.right: parent.right
+              anchors.rightMargin: Style.spacing.lg
+              anchors.verticalCenter: parent.verticalCenter
+              height: parent.height - Style.spacing.lg * 2
+              width: height * 2
+              radius: root.innerRadius
+              color: root.searchColor || "transparent"
+              border.width: 1
+              border.color: root.hairline
             }
           }
 
@@ -827,7 +932,7 @@ Item {
             }
 
             Repeater {
-              model: ["featured", "onlyNew", "installed"]
+              model: ["installed"]
 
               Chip {
                 required property string modelData
@@ -843,7 +948,8 @@ Item {
 
             Chip {
               height: root.controlHeight
-              label: strings.t("sortBy").arg(ThemeCatalog.sortLabel(root.sort, root.tr))
+              label: strings.t("sortBy").arg(root.searchColor
+                ? strings.t("sortClosest") : ThemeCatalog.sortLabel(root.sort, root.tr))
               onPicked: root.cycleSort()
             }
 
@@ -865,10 +971,88 @@ Item {
           color: root.hairline
         }
 
+        // ------------------------------------------------------- collections
+        Item {
+          id: collectionBar
+          width: parent.width
+          height: root.controlHeight
+
+          Row {
+            id: collectionChips
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.spacing.md
+
+            // Featured and New narrow whichever collection is open.
+            Repeater {
+              model: ["featured", "onlyNew"]
+
+              Chip {
+                required property string modelData
+
+                height: root.controlHeight
+                glyph: modelData === "featured" ? root.glyphStar : ""
+                label: ThemeCatalog.toggleLabel(modelData, root.tr)
+                count: root.counts[modelData]
+                active: root.filters[modelData] === true
+                onPicked: root.applyToggle(modelData)
+              }
+            }
+
+            Rectangle {
+              anchors.verticalCenter: parent.verticalCenter
+              width: 1
+              height: root.controlHeight - Style.spacing.sm * 2
+              color: root.hairline
+              visible: root.collections.length > 0
+            }
+
+            Chip {
+              height: root.controlHeight
+              visible: root.collections.length > 0
+              label: strings.t("collectionAll")
+              count: root.collectionCounts[""]
+              active: root.filters.collection === ""
+              onPicked: root.setCollection("")
+            }
+
+            Repeater {
+              model: root.collections
+
+              Chip {
+                required property var modelData
+
+                height: root.controlHeight
+                label: modelData.title
+                count: root.collectionCounts[modelData.slug]
+                active: root.filters.collection === modelData.slug
+                onPicked: root.setCollection(modelData.slug)
+              }
+            }
+          }
+
+          // What the curators say about the one that is open.
+          Text {
+            textFormat: Text.PlainText
+            anchors.left: collectionChips.right
+            anchors.leftMargin: Style.spacing.xxl
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            horizontalAlignment: Text.AlignRight
+            text: root.currentCollection ? root.currentCollection.description : ""
+            color: root.foreground
+            opacity: 0.6
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            elide: Text.ElideRight
+          }
+        }
+
         // ------------------------------------------------- grid + detail pane
         Item {
           width: parent.width
           height: parent.height - root.headerHeight - footer.height - 2 - root.contentSpacing * 4
+            - (collectionBar.visible ? collectionBar.height + root.contentSpacing : 0)
 
           Item {
             id: gridHolder
@@ -886,6 +1070,8 @@ Item {
               cellHeight: root.cellHeight
               boundsBehavior: Flickable.StopAtBounds
               visible: root.filtered.length > 0
+              onContentYChanged: tileTimer.restart()
+              onHeightChanged: tileTimer.restart()
 
               delegate: Item {
                 id: cell
@@ -929,7 +1115,9 @@ Item {
                         source: root.tileFor(cell.modelData.name)
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
-                        cache: false
+                        // A preview's file is named after its commit and
+                        // never changes, so a decoded one is kept for the
+                        // scroll back.
                         sourceSize.width: root.cellWidth * 2
                         visible: status === Image.Ready
                       }
@@ -1210,6 +1398,13 @@ Item {
                       width: Math.round((index + 1) * step) - Math.round(index * step)
                       height: Style.space(26) - 2
                       color: modelData
+
+                      // A click looks for themes with an accent like it.
+                      MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.searchByColor(parent.modelData)
+                      }
                     }
                   }
                 }
