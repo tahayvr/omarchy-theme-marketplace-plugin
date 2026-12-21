@@ -89,7 +89,7 @@ Item {
   property string loadError: ""
 
   // A refresh that redraws the same grid looks like a key that did nothing, so
-  // the footer says what it is doing and then what came of it.
+  // a note over the grid says what it is doing and then what came of it.
   property bool refreshing: false
   property string statusMessage: ""
   property string generatedAt: ""
@@ -205,20 +205,14 @@ Item {
   ]
   readonly property string mode: filters.dark ? "dark" : filters.light ? "light" : "all"
 
-  readonly property var shortcutHints: [
-    { keys: strings.t("keyType"), action: strings.t("hintSearch") },
-    { keys: "↑ ↓ ← →", action: strings.t("hintMove") },
-    { keys: "Enter", action: strings.t("hintPrimary") },
-    { keys: "Ctrl+O", action: strings.t("hintOpenPage") },
-    { keys: "Tab", action: strings.t("hintCollections") },
-    { keys: "Ctrl+L", action: strings.t("hintSimilar") },
-    { keys: "Ctrl+B", action: strings.t("hintArtist") },
-    { keys: "Ctrl+G", action: strings.t("hintSurprise") },
-    { keys: "Ctrl+S", action: strings.t("hintSort") },
-    { keys: "Alt+1–6", action: strings.t("hintFilters") },
-    { keys: "Ctrl+R", action: strings.t("hintRefresh") },
-    { keys: "Esc", action: strings.t("hintClose") }
-  ]
+  // On a narrow card the chips along the top drop their counts, and narrower
+  // still they take a row of their own under the search, so the search field
+  // never shrinks to nothing.
+  readonly property int contentWidth: cardWidth - contentMargin * 2
+  readonly property bool compact: cardWidth < Style.space(1500)
+  readonly property int searchRoom: contentWidth - titleBlock.width - controls.width
+    - Style.spacing.huge - Style.spacing.xxl
+  readonly property bool stacked: searchRoom < Style.space(320)
 
   readonly property var current: selectedIndex >= 0 && selectedIndex < filtered.length
     ? filtered[selectedIndex] : null
@@ -893,32 +887,34 @@ Item {
 
         // ------------------------------------------------------------ header
         Item {
+          id: headerBar
           width: parent.width
-          height: root.headerHeight
+          height: root.stacked ? root.headerHeight + root.contentSpacing + root.controlHeight : root.headerHeight
 
-          Column {
+          Row {
             id: titleBlock
             anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.spacing.xs
+            y: Math.round((root.headerHeight - height) / 2)
+            spacing: Style.spacing.lg
+
+            // Omarchy's mark, from the font the shell's own menu button uses.
+            Text {
+              textFormat: Text.PlainText
+              anchors.verticalCenter: parent.verticalCenter
+              text: "\ue900"
+              color: root.foreground
+              font.family: "omarchy"
+              font.pixelSize: Style.font.heading
+            }
 
             Text {
               textFormat: Text.PlainText
+              anchors.verticalCenter: parent.verticalCenter
               text: strings.t("title")
               color: root.foreground
               font.family: root.fontFamily
               font.pixelSize: Style.font.heading
               font.bold: true
-            }
-
-            Text {
-              textFormat: Text.PlainText
-              text: strings.tn("countOf", root.themes.length)
-                .arg(I18n.formatNumber(root.filtered.length)).arg(I18n.formatNumber(root.themes.length))
-              color: root.foreground
-              opacity: 0.6
-              font.family: root.fontFamily
-              font.pixelSize: Style.font.bodySmall
             }
           }
 
@@ -928,9 +924,9 @@ Item {
             id: searchField
             anchors.left: titleBlock.right
             anchors.leftMargin: Style.spacing.huge
-            anchors.right: controls.left
-            anchors.rightMargin: Style.spacing.xxl
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: root.stacked ? parent.right : controls.left
+            anchors.rightMargin: root.stacked ? 0 : Style.spacing.xxl
+            y: Math.round((root.headerHeight - height) / 2)
             height: root.controlHeight
             radius: root.innerRadius
             color: root.fieldBackground
@@ -995,7 +991,8 @@ Item {
           Row {
             id: controls
             anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
+            y: root.stacked ? root.headerHeight + root.contentSpacing
+              : Math.round((root.headerHeight - height) / 2)
             spacing: Style.spacing.md
 
             // All, Dark and Light are one choice, so one control.
@@ -1021,7 +1018,7 @@ Item {
                     height: root.controlHeight - Style.spacing.xs * 2
                     label: modelData.label
                     tip: root.toggleKeys(modelData.key)
-                    count: root.counts[modelData.key]
+                    count: root.compact ? undefined : root.counts[modelData.key]
                     active: root.mode === modelData.key
                     outlined: false
                     onPicked: root.setMode(modelData.key)
@@ -1041,7 +1038,7 @@ Item {
                 label: ThemeCatalog.toggleLabel(modelData, root.tr)
                 tip: modelData === "video" ? strings.t("tipVideo").arg(root.toggleKeys(modelData))
                   : root.toggleKeys(modelData)
-                count: root.counts[modelData]
+                count: root.compact ? undefined : root.counts[modelData]
                 active: root.filters[modelData] === true
                 onPicked: root.applyToggle(modelData)
               }
@@ -1053,6 +1050,7 @@ Item {
               height: root.controlHeight
               label: strings.t("sortBy").arg(ThemeCatalog.sortLabel(root.activeSort, root.tr))
               active: root.sortMenuOpen
+              tip: root.sortMenuOpen ? "" : strings.t("tipSort")
               onPicked: {
                 var corner = sortChip.mapToItem(card, 0, sortChip.height)
                 root.sortMenuX = corner.x
@@ -1075,6 +1073,7 @@ Item {
 
             IconButton {
               glyph: root.glyphClose
+              tip: strings.t("tipClose")
               onPicked: root.dismiss()
             }
           }
@@ -1102,6 +1101,7 @@ Item {
             Chip {
               height: root.controlHeight
               label: strings.t("collectionAll")
+              tip: strings.t("tipCollections")
               count: root.collectionCounts[""]
               active: root.filters.collection === ""
               onPicked: root.setCollection("")
@@ -1115,6 +1115,7 @@ Item {
 
                 height: root.controlHeight
                 label: modelData.title
+                tip: strings.t("tipCollections")
                 count: root.collectionCounts[modelData.slug]
                 active: root.filters.collection === modelData.slug
                 onPicked: root.setCollection(modelData.slug)
@@ -1142,7 +1143,7 @@ Item {
         // ------------------------------------------------- grid + detail pane
         Item {
           width: parent.width
-          height: parent.height - root.headerHeight - footer.height - 2 - root.contentSpacing * 4
+          height: parent.height - headerBar.height - 1 - root.contentSpacing * 2
             - (collectionBar.visible ? collectionBar.height + root.contentSpacing : 0)
 
           Item {
@@ -1334,15 +1335,13 @@ Item {
             }
           }
 
-          // Runs through the column's spacing to meet the header's and the
-          // footer's lines, so the three read as one frame.
+          // Runs up through the column's spacing to meet the header's line.
           Rectangle {
             anchors.left: gridHolder.right
             anchors.leftMargin: Math.round(root.paneGap / 2)
             anchors.top: parent.top
             anchors.topMargin: -root.contentSpacing
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: -root.contentSpacing
             width: 1
             color: root.hairline
           }
@@ -1452,6 +1451,7 @@ Item {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    onContainsMouseChanged: root.hoverTip(parent, strings.t("tipArtist"), containsMouse)
                     onClicked: root.searchByArtist()
                   }
                 }
@@ -1480,6 +1480,13 @@ Item {
                 radius: root.innerRadius
                 color: root.hairline
                 visible: root.current !== null && root.current.palette.length > 0
+
+                // Under the swatches, so it sees the pointer over any of them.
+                MouseArea {
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  onContainsMouseChanged: root.hoverTip(parent, strings.t("tipSimilar"), containsMouse)
+                }
 
                 Row {
                   x: 1
@@ -1654,67 +1661,33 @@ Item {
             }
           }
         }
+      }
 
-        Rectangle {
-          width: parent.width
-          height: 1
-          color: root.hairline
-        }
+      // What an install, an update or a refresh came to, laid over the foot of
+      // the grid for as long as it is worth reading.
+      Rectangle {
+        visible: root.statusMessage !== ""
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: card.contentBottomInset + Style.spacing.md
+        x: card.contentLeftInset + Math.round((root.gridWidth - width) / 2)
+        width: Math.min(statusLine.implicitWidth + Style.spacing.xxl * 2, root.gridWidth)
+        height: root.controlHeight
+        radius: root.innerRadius
+        color: root.background
+        border.width: 1
+        border.color: Util.alpha(root.accent, 0.7)
 
-        // ------------------------------------------------------------ footer
-        Item {
-          id: footer
-          width: parent.width
-          height: Math.max(statusLine.implicitHeight, hints.height)
-          clip: true
-
-          Text {
-            id: statusLine
-            textFormat: Text.PlainText
-            anchors.left: parent.left
-            anchors.right: hints.left
-            anchors.rightMargin: Style.spacing.xxl
-            anchors.verticalCenter: parent.verticalCenter
-            text: root.statusMessage
-            color: root.accent
-            font.family: root.fontFamily
-            font.pixelSize: Style.font.bodySmall
-            elide: Text.ElideRight
-          }
-
-          // A Row, not a Flow: binding a Flow's width to its implicitWidth
-          // collapses it to one hint per line. The footer clips instead.
-          Row {
-            id: hints
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.spacing.xxl
-
-            Repeater {
-              model: root.shortcutHints
-
-              Row {
-                required property var modelData
-
-                spacing: Style.spacing.md
-
-                Keycap {
-                  anchors.verticalCenter: parent.verticalCenter
-                  label: modelData.keys
-                }
-
-                Text {
-                  textFormat: Text.PlainText
-                  anchors.verticalCenter: parent.verticalCenter
-                  text: modelData.action
-                  color: root.foreground
-                  opacity: 0.6
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.bodySmall
-                }
-              }
-            }
-          }
+        Text {
+          id: statusLine
+          textFormat: Text.PlainText
+          anchors.centerIn: parent
+          width: parent.width - Style.spacing.xxl * 2
+          horizontalAlignment: Text.AlignHCenter
+          text: root.statusMessage
+          color: root.accent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          elide: Text.ElideRight
         }
       }
 
