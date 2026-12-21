@@ -264,18 +264,22 @@ const mixed = Catalog.parseCatalog(JSON.stringify({ themes: [
   { slug: 'd', name: 'D', mode: 'light', hue: 'blue', featured: true, added_at: longAgo, colors: { accent: '#3050f8' } },
   { slug: 'e', name: 'E', mode: '', hue: 'gray' }
 ] }))
+mixed[0].favorite = mixed[1].favorite = true
+mixed[0].followed = mixed[2].followed = true
 const offered = [{ slug: 'one', themes: ['a', 'b', 'e'] }, { slug: 'two', themes: ['c', 'd', 'a'] }]
 const have = ['a', 'c', 'elsewhere']
 let combos = 0
 for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
   for (const collection of ['', 'one', 'two', 'gone']) {
-    for (let bits = 0; bits < 64; bits++) {
+    for (let bits = 0; bits < 256; bits++) {
       const f = { ...empty, search, collection, hue: bits & 16 ? 'blue' : '',
-        dark: (bits & 3) === 1, light: (bits & 3) === 2, featured: !!(bits & 4), onlyNew: !!(bits & 8), installed: (bits & 3) === 3, video: !!(bits & 32) }
+        dark: (bits & 3) === 1, light: (bits & 3) === 2, featured: !!(bits & 4), onlyNew: !!(bits & 8), installed: (bits & 3) === 3, video: !!(bits & 32),
+        favorites: !!(bits & 64), following: !!(bits & 128) }
       const one = patch => Catalog.countWith(mixed, f, have, patch, today, offered)
       const expected = {
         all: one({ dark: false, light: false }), dark: one({ dark: true, light: false }), light: one({ dark: false, light: true }),
         featured: one({ featured: true }), onlyNew: one({ onlyNew: true }), installed: one({ installed: true }), video: one({ video: true }),
+        favorites: one({ favorites: true }), following: one({ following: true }),
         collections: { '': one({ collection: '' }), one: one({ collection: 'one' }), two: one({ collection: 'two' }) }
       }
       nodeAssert.deepStrictEqual(Catalog.counts(mixed, f, have, today, offered), expected, 'counts for ' + JSON.stringify(f))
@@ -283,6 +287,6 @@ for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
     }
   }
 }
-assert(combos === 1280, 'one walk counts what each filter would leave, across every combination')
+assert(combos === 5120, 'one walk counts what each filter would leave, across every combination')
 
 console.log(`ok - ${passed} catalog assertions`)

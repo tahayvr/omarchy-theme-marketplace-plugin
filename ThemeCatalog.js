@@ -16,7 +16,9 @@ var TOGGLES = [
   { key: "featured" },
   { key: "onlyNew" },
   { key: "installed" },
-  { key: "video" }
+  { key: "video" },
+  { key: "favorites" },
+  { key: "following" }
 ]
 
 // tr is an optional translate(key, english) from the QML side (I18n.t) and
@@ -34,11 +36,13 @@ function toggleLabel(key, tr) {
   if (key === "onlyNew") return t("filterNew", "New")
   if (key === "installed") return t("installed", "Installed")
   if (key === "video") return t("filterVideo", "Video")
+  if (key === "favorites") return t("filterFavorites", "Favorites")
+  if (key === "following") return t("filterFollowing", "Following")
   return key
 }
 
 function emptyFilters() {
-  return { search: "", hue: "", collection: "", dark: false, light: false, featured: false, onlyNew: false, installed: false, video: false }
+  return { search: "", hue: "", collection: "", dark: false, light: false, featured: false, onlyNew: false, installed: false, video: false, favorites: false, following: false }
 }
 
 function filtersFromPayload(payload) {
@@ -54,6 +58,8 @@ function filtersFromPayload(payload) {
   f.onlyNew = payload.onlyNew === true
   f.installed = payload.installed === true
   f.video = payload.video === true
+  f.favorites = payload.favorites === true
+  f.following = payload.following === true
   return f
 }
 
@@ -366,6 +372,8 @@ function passes(theme, filters, installed, today, members) {
   if (filters.installed && !installed[theme.name]) return false
   if (filters.onlyNew && !isNew(theme, today)) return false
   if (filters.video && !theme.hasVideo) return false
+  if (filters.favorites && !theme.favorite) return false
+  if (filters.following && !theme.followed) return false
   if (filters.hue && theme.hue !== filters.hue) return false
   return true
 }
@@ -422,7 +430,7 @@ function counts(themes, filters, installedNames, today, collections) {
   var installed = {}
   var memberOf = {}
   var list = installedNames || []
-  var out = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, collections: { "": 0 } }
+  var out = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, favorites: 0, following: 0, collections: { "": 0 } }
   var i, j
 
   for (i = 0; i < list.length; i++) installed[list[i]] = true
@@ -451,10 +459,16 @@ function counts(themes, filters, installedNames, today, collections) {
     var fresh = !filters.onlyNew || isFresh
     var inst = !filters.installed || isInstalled
     var coll = !current || slugs[current.slug] === true
-    var rest = !filters.video || t.hasVideo === true
+    var video = !filters.video || t.hasVideo === true
+    var favorite = !filters.favorites || t.favorite
+    var following = !filters.following || t.followed
 
-    if (mode && feat && fresh && inst && coll && t.hasVideo === true) out.video++
-    if (!rest) continue
+    if (mode && feat && fresh && inst && coll) {
+      if (favorite && following && t.hasVideo) out.video++
+      if (video && following && t.favorite) out.favorites++
+      if (video && favorite && t.followed) out.following++
+    }
+    if (!video || !favorite || !following) continue
 
     if (feat && fresh && inst && coll) {
       out.all++

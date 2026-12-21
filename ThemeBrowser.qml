@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "ThemeCatalog.js" as ThemeCatalog
+import "Library.js" as Library
 
 // A wall of theme previews with the selected one written out beside it. The
 // catalog, the previews, the install and the update are the plugin's own
@@ -32,6 +33,36 @@ Item {
 
   function script(name) {
     return ["bash", root.binDir + "/" + name]
+  }
+
+  FileView {
+    id: libraryFile
+    path: Quickshell.env("HOME") + "/.local/state/omarchy/" + root.pluginId + ".json"
+    blockLoading: true
+    atomicWrites: true
+    printErrors: false
+    onSaveFailed: root.showStatus(strings.t("libraryError"))
+  }
+
+  property var library: Library.read("")
+  Component.onCompleted: root.library = Library.read(libraryFile.text())
+
+  function saveLibrary(next) {
+    root.library = next
+    libraryFile.setText(JSON.stringify(next) + "\n")
+  }
+
+  function toggleSaved(artist) {
+    root.settle()
+    if (!root.current) return
+    var field = artist ? "following" : "favorites"
+    var key = artist ? Library.login(root.current.artist) : Library.slug(root.current.name)
+    if (!key) return
+    var next = Object.assign({}, root.library)
+    next[field] = Library.toggle(next[field], key)
+    root.saveLibrary(next)
+    Library.mark(root.themes, next)
+    root.rebuild()
   }
 
   property bool opened: false
@@ -311,6 +342,7 @@ Item {
 
     var doc = ThemeCatalog.readCatalog(raw)
     root.themes = ThemeCatalog.parseCatalog(doc)
+    Library.mark(root.themes, root.library)
     root.collections = ThemeCatalog.parseCollections(doc)
     root.generatedAt = ThemeCatalog.generatedAt(doc)
     root.loading = false
@@ -874,6 +906,8 @@ Item {
             if (root.current) root.searchByColor(root.current.accent)
           } else if (event.key === Qt.Key_B && (event.modifiers & Qt.ControlModifier)) {
             root.searchByArtist()
+          } else if ((event.key === Qt.Key_D || event.key === Qt.Key_F) && (event.modifiers & Qt.ControlModifier)) {
+            if (!event.isAutoRepeat) root.toggleSaved(event.key === Qt.Key_F)
           } else if (event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)) {
             root.surprise()
           } else if (Util.editsFilter(event, root.filters.search)) {
@@ -1125,13 +1159,35 @@ Item {
         Item {
           id: collectionBar
           width: parent.width
-          height: root.controlHeight
-          visible: root.collections.length > 0
+          readonly property bool wrap: collectionChips.width + savedChips.width + Style.spacing.xxl > width
+          height: root.controlHeight + (wrap ? root.controlHeight + Style.spacing.md : 0)
+
+          Row {
+            id: savedChips
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            spacing: Style.spacing.md
+
+            Repeater {
+              model: ["favorites", "following"]
+
+              Chip {
+                required property string modelData
+                height: root.controlHeight
+                label: ThemeCatalog.toggleLabel(modelData, root.tr)
+                tip: root.toggleKeys(modelData)
+                count: root.counts[modelData]
+                active: root.filters[modelData] === true
+                onPicked: root.applyToggle(modelData)
+              }
+            }
+          }
 
           Row {
             id: collectionChips
+            visible: root.collections.length > 0
             anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.top: parent.top
             spacing: Style.spacing.md
 
             Chip {
@@ -1164,8 +1220,10 @@ Item {
             textFormat: Text.PlainText
             anchors.left: collectionChips.right
             anchors.leftMargin: Style.spacing.xxl
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: savedChips.left
+            anchors.rightMargin: Style.spacing.xxl
+            anchors.verticalCenter: savedChips.verticalCenter
+            visible: !collectionBar.wrap && width > 0
             horizontalAlignment: Text.AlignRight
             text: root.currentCollection ? root.currentCollection.description : ""
             color: root.foreground
@@ -1294,7 +1352,7 @@ Item {
                           width: parent.width
                           height: root.tileTitleHeight
                           verticalAlignment: Text.AlignVCenter
-                          text: cell.modelData.title
+                          text: (cell.modelData.favorite ? "♥ " : "") + cell.modelData.title
                           color: root.foreground
                           font.family: root.fontFamily
                           font.pixelSize: Style.font.body
@@ -1489,6 +1547,30 @@ Item {
                     cursorShape: Qt.PointingHandCursor
                     onContainsMouseChanged: root.hoverTip(parent, strings.t("tipArtist"), containsMouse)
                     onClicked: root.searchByArtist()
+                  }
+                }
+
+                Flow {
+                  width: parent.width
+                  spacing: Style.spacing.sm
+
+                  Chip {
+                    height: root.controlHeight
+                    visible: !!root.current && !!Library.slug(root.current.name)
+                    active: !!root.current && root.library.favorites.indexOf(root.current.name) !== -1
+                    label: active ? strings.t("saved") : strings.t("favorite")
+                    glyph: active ? "♥" : "♡"
+                    tip: active ? strings.t("tipUnfavorite") : strings.t("tipFavorite")
+                    onPicked: root.toggleSaved(false)
+                  }
+
+                  Chip {
+                    height: root.controlHeight
+                    visible: !!root.current && !!Library.login(root.current.artist)
+                    active: !!root.current && root.library.following.indexOf(Library.login(root.current.artist)) !== -1
+                    label: active ? strings.t("unfollow") : strings.t("follow")
+                    tip: active ? strings.t("tipUnfollow") : strings.t("tipFollow")
+                    onPicked: root.toggleSaved(true)
                   }
                 }
 
