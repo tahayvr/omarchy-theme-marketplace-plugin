@@ -932,7 +932,7 @@ Item {
             }
 
             Repeater {
-              model: ["installed"]
+              model: ["featured", "onlyNew", "installed"]
 
               Chip {
                 required property string modelData
@@ -976,6 +976,7 @@ Item {
           id: collectionBar
           width: parent.width
           height: root.controlHeight
+          visible: root.collections.length > 0
 
           Row {
             id: collectionChips
@@ -983,33 +984,8 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.spacing.md
 
-            // Featured and New narrow whichever collection is open.
-            Repeater {
-              model: ["featured", "onlyNew"]
-
-              Chip {
-                required property string modelData
-
-                height: root.controlHeight
-                glyph: modelData === "featured" ? root.glyphStar : ""
-                label: ThemeCatalog.toggleLabel(modelData, root.tr)
-                count: root.counts[modelData]
-                active: root.filters[modelData] === true
-                onPicked: root.applyToggle(modelData)
-              }
-            }
-
-            Rectangle {
-              anchors.verticalCenter: parent.verticalCenter
-              width: 1
-              height: root.controlHeight - Style.spacing.sm * 2
-              color: root.hairline
-              visible: root.collections.length > 0
-            }
-
             Chip {
               height: root.controlHeight
-              visible: root.collections.length > 0
               label: strings.t("collectionAll")
               count: root.collectionCounts[""]
               active: root.filters.collection === ""
