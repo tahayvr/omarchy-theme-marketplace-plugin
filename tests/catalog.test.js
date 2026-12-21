@@ -174,8 +174,26 @@ const shades = Catalog.parseCatalog(JSON.stringify({ themes: [
   { slug: 'exact', name: 'Z Exact', colors: { accent: '#3355ff' } },
   { slug: 'bare', name: 'Bare' }
 ] }))
-assertEqual(names(Catalog.filterThemes(shades, { ...empty, search: '#3355ff' }, [], today, 'name')), 'exact far',
-  'a colour search reads closest first, whatever the sort, and skips a theme with no accent')
+assertEqual(names(Catalog.filterThemes(shades, { ...empty, search: '#3355ff' }, [], today)), 'exact far',
+  'a colour search reads closest first and skips a theme with no accent')
+assertEqual(names(Catalog.filterThemes(shades, { ...empty, search: '#3355ff' }, [], today, 'closest')), 'exact far',
+  'closest is an order that can be asked for by name')
+assertEqual(names(Catalog.filterThemes(shades, { ...empty, search: '#3355ff' }, [], today, 'name')), 'far exact',
+  'and another order can be picked over it')
+assertEqual(Catalog.sortLabel('closest'), 'Closest colour', 'the closest order has a label')
+
+// The description is searched by the start of its words, so a short word does
+// not turn up inside longer ones.
+const prose = Catalog.parseCatalog(JSON.stringify({ themes: [
+  { slug: 'one', name: 'One', description: 'Inspired by old film.' },
+  { slug: 'two', name: 'Two', description: 'A reddish, warm theme' }
+] }))
+assertEqual(names(Catalog.filterThemes(prose, { ...empty, search: 'film' }, [], today)), 'one',
+  'searching reads the description')
+assertEqual(names(Catalog.filterThemes(prose, { ...empty, search: 'red' }, [], today)), 'two',
+  'by the start of a word, not the middle of one')
+assertEqual(names(Catalog.filterThemes(prose, { ...empty, search: 'warm the' }, [], today)), 'two',
+  'every word still has to be found')
 
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: 'navy' }, [], today)), 'alpha',
   'another name for a hue finds its themes')
@@ -240,9 +258,9 @@ assertEqual(Catalog.nextCollection(collections, '', -1), 'pair', 'Shift+Tab walk
 // The filter bar's numbers come from one walk; each has to be what turning
 // that one filter on would leave, whatever else is already on.
 const mixed = Catalog.parseCatalog(JSON.stringify({ themes: [
-  { slug: 'a', name: 'A', mode: 'dark', hue: 'blue', featured: true, added_at: recently, colors: { accent: '#3355ff' } },
+  { slug: 'a', name: 'A', mode: 'dark', hue: 'blue', featured: true, added_at: recently, colors: { accent: '#3355ff' }, backgrounds: { has_video: true } },
   { slug: 'b', name: 'B', mode: 'light', hue: 'orange', featured: false, added_at: longAgo, colors: { accent: '#cc6622' } },
-  { slug: 'c', name: 'C', mode: 'dark', hue: 'orange', featured: false, added_at: recently, tags: ['warm'] },
+  { slug: 'c', name: 'C', mode: 'dark', hue: 'orange', featured: false, added_at: recently, tags: ['warm'], backgrounds: { has_video: true } },
   { slug: 'd', name: 'D', mode: 'light', hue: 'blue', featured: true, added_at: longAgo, colors: { accent: '#3050f8' } },
   { slug: 'e', name: 'E', mode: '', hue: 'gray' }
 ] }))
@@ -251,13 +269,13 @@ const have = ['a', 'c', 'elsewhere']
 let combos = 0
 for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
   for (const collection of ['', 'one', 'two', 'gone']) {
-    for (let bits = 0; bits < 32; bits++) {
+    for (let bits = 0; bits < 64; bits++) {
       const f = { ...empty, search, collection, hue: bits & 16 ? 'blue' : '',
-        dark: (bits & 3) === 1, light: (bits & 3) === 2, featured: !!(bits & 4), onlyNew: !!(bits & 8), installed: (bits & 3) === 3 }
+        dark: (bits & 3) === 1, light: (bits & 3) === 2, featured: !!(bits & 4), onlyNew: !!(bits & 8), installed: (bits & 3) === 3, video: !!(bits & 32) }
       const one = patch => Catalog.countWith(mixed, f, have, patch, today, offered)
       const expected = {
         all: one({ dark: false, light: false }), dark: one({ dark: true, light: false }), light: one({ dark: false, light: true }),
-        featured: one({ featured: true }), onlyNew: one({ onlyNew: true }), installed: one({ installed: true }),
+        featured: one({ featured: true }), onlyNew: one({ onlyNew: true }), installed: one({ installed: true }), video: one({ video: true }),
         collections: { '': one({ collection: '' }), one: one({ collection: 'one' }), two: one({ collection: 'two' }) }
       }
       nodeAssert.deepStrictEqual(Catalog.counts(mixed, f, have, today, offered), expected, 'counts for ' + JSON.stringify(f))
@@ -265,6 +283,6 @@ for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
     }
   }
 }
-assert(combos === 640, 'one walk counts what each filter would leave, across every combination')
+assert(combos === 1280, 'one walk counts what each filter would leave, across every combination')
 
 console.log(`ok - ${passed} catalog assertions`)

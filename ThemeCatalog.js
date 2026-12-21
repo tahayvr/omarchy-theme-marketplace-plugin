@@ -15,7 +15,8 @@ var TOGGLES = [
   { key: "light" },
   { key: "featured" },
   { key: "onlyNew" },
-  { key: "installed" }
+  { key: "installed" },
+  { key: "video" }
 ]
 
 // tr is an optional translate(key, english) from the QML side (I18n.t) and
@@ -32,11 +33,12 @@ function toggleLabel(key, tr) {
   if (key === "featured") return t("filterFeatured", "Featured")
   if (key === "onlyNew") return t("filterNew", "New")
   if (key === "installed") return t("installed", "Installed")
+  if (key === "video") return t("filterVideo", "Video")
   return key
 }
 
 function emptyFilters() {
-  return { search: "", hue: "", collection: "", dark: false, light: false, featured: false, onlyNew: false, installed: false }
+  return { search: "", hue: "", collection: "", dark: false, light: false, featured: false, onlyNew: false, installed: false, video: false }
 }
 
 function filtersFromPayload(payload) {
@@ -51,6 +53,7 @@ function filtersFromPayload(payload) {
   f.featured = payload.featured === true
   f.onlyNew = payload.onlyNew === true
   f.installed = payload.installed === true
+  f.video = payload.video === true
   return f
 }
 
@@ -125,6 +128,7 @@ function parseCatalog(raw) {
       ignoredOnInstall: Array.isArray(t.ignored_on_install) ? t.ignored_on_install : []
     }
     entry.haystack = haystackOf(entry)
+    entry.prose = proseOf(entry.description)
     entry.accentLab = parseHex(entry.accent) ? toLab(parseHex(entry.accent)) : null
     out.push(entry)
   }
@@ -327,14 +331,24 @@ function generatedAt(raw) {
   return String((parsed && parsed.generated_at) || "")
 }
 
-// Every word has to be found: in the title, name, artist, hue or tags, or as a
-// name for the theme's hue ("cyan" finds the teal ones).
+// The description as plain words with a space before each, so a search can
+// ask for a word's start: "red" finds "red" and "reddish", not "inspired".
+function proseOf(description) {
+  var words = String(description || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
+  return words ? " " + words : ""
+}
+
+// Every word has to be found: anywhere in the title, name, artist, hue or
+// tags, as a name for the theme's hue ("cyan" finds the teal ones), or at the
+// start of a word in the description.
 function matchesWords(theme, words) {
   if (words.length === 0) return true
   var haystack = theme.haystack || haystackOf(theme)
+  var prose = theme.prose !== undefined ? theme.prose : proseOf(theme.description)
   for (var i = 0; i < words.length; i++) {
     if (haystack.indexOf(words[i]) !== -1) continue
     if (HUE_NAMES[words[i]] && HUE_NAMES[words[i]] === theme.hue) continue
+    if (words[i].length >= 3 && prose.indexOf(" " + words[i]) !== -1) continue
     return false
   }
   return true
@@ -351,6 +365,7 @@ function passes(theme, filters, installed, today, members) {
   if (filters.featured && !theme.featured) return false
   if (filters.installed && !installed[theme.name]) return false
   if (filters.onlyNew && !isNew(theme, today)) return false
+  if (filters.video && !theme.hasVideo) return false
   if (filters.hue && theme.hue !== filters.hue) return false
   return true
 }
@@ -367,6 +382,7 @@ function sortLabel(sort, tr) {
   var t = translator(tr)
   if (sort === "newest") return t("sortNewest", "Newest")
   if (sort === "name") return t("sortName", "A\u2013Z")
+  if (sort === "closest") return t("sortClosest", "Closest colour")
   return t("sortStars", "Most starred")
 }
 
@@ -406,7 +422,7 @@ function counts(themes, filters, installedNames, today, collections) {
   var installed = {}
   var memberOf = {}
   var list = installedNames || []
-  var out = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, collections: { "": 0 } }
+  var out = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, collections: { "": 0 } }
   var i, j
 
   for (i = 0; i < list.length; i++) installed[list[i]] = true
@@ -435,6 +451,10 @@ function counts(themes, filters, installedNames, today, collections) {
     var fresh = !filters.onlyNew || isFresh
     var inst = !filters.installed || isInstalled
     var coll = !current || slugs[current.slug] === true
+    var rest = !filters.video || t.hasVideo === true
+
+    if (mode && feat && fresh && inst && coll && t.hasVideo === true) out.video++
+    if (!rest) continue
 
     if (feat && fresh && inst && coll) {
       out.all++
@@ -491,8 +511,8 @@ function filterThemes(themes, filters, installedNames, today, sort, collections)
   var picked = select(themes, filters, installedNames, today, collections)
   var out = picked.themes
 
-  if (picked.distances) {
-    // A colour search reads closest first, whatever the sort.
+  if (picked.distances && (!sort || sort === "closest")) {
+    // A colour search reads closest first until another order is asked for.
     var distances = picked.distances
     out.sort(function(a, b) { return (distances[a.name] - distances[b.name]) || byTitle(a, b) })
   } else {

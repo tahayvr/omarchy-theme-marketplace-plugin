@@ -37,6 +37,48 @@ Item {
   property bool opened: false
   property var filters: ThemeCatalog.emptyFilters()
   property string sort: "stars"
+  // A colour search reads closest first until another order is picked; a new
+  // colour puts it back.
+  property bool byCloseness: true
+  readonly property string activeSort: searchColor && byCloseness ? "closest" : sort
+  readonly property var sortChoices: (searchColor ? ["closest"] : []).concat(ThemeCatalog.SORTS)
+  property bool sortMenuOpen: false
+  // What the control under a resting pointer is for, shown just below it.
+  property string tipText: ""
+  property string tipPending: ""
+  property real tipX: 0
+  property real tipY: 0
+
+  // The Alt+number that flips a filter, for its tooltip; "" when it has none.
+  function toggleKeys(key) {
+    for (var i = 0; i < ThemeCatalog.TOGGLES.length; i++) {
+      if (ThemeCatalog.TOGGLES[i].key === key) return "Alt+" + (i + 1)
+    }
+    return ""
+  }
+
+  function hoverTip(item, text, hovered) {
+    if (hovered && text) {
+      var under = item.mapToItem(card, item.width / 2, item.height)
+      root.tipX = under.x
+      root.tipY = under.y + Style.spacing.md
+      root.tipPending = text
+      tipTimer.restart()
+    } else if (!hovered && (root.tipPending === text || root.tipText === text)) {
+      tipTimer.stop()
+      root.tipPending = ""
+      root.tipText = ""
+    }
+  }
+
+  Timer {
+    id: tipTimer
+    interval: 450
+    onTriggered: root.tipText = root.tipPending
+  }
+  property real sortMenuX: 0
+  property real sortMenuY: 0
+  onSearchColorChanged: byCloseness = true
   property int selectedIndex: 0
   // A still pointer gets hover events whenever tiles move under it, and each
   // would steal the selection from the arrow keys. Only real movement claims
@@ -114,7 +156,8 @@ Item {
   readonly property int innerRadius: Math.max(2, cornerRadius - 2)
   property string fontFamily: Style.font.menuFamily
 
-  // Nerd Font glyphs: search, refresh, close, star, check.
+  // Nerd Font glyphs: search, refresh, close, star, check, shuffle.
+  readonly property string glyphShuffle: "\uf074"
   readonly property string glyphSearch: ""
   readonly property string glyphRefresh: ""
   readonly property string glyphClose: ""
@@ -169,8 +212,10 @@ Item {
     { keys: "Ctrl+O", action: strings.t("hintOpenPage") },
     { keys: "Tab", action: strings.t("hintCollections") },
     { keys: "Ctrl+L", action: strings.t("hintSimilar") },
+    { keys: "Ctrl+B", action: strings.t("hintArtist") },
+    { keys: "Ctrl+G", action: strings.t("hintSurprise") },
     { keys: "Ctrl+S", action: strings.t("hintSort") },
-    { keys: "Alt+1–5", action: strings.t("hintFilters") },
+    { keys: "Alt+1–6", action: strings.t("hintFilters") },
     { keys: "Ctrl+R", action: strings.t("hintRefresh") },
     { keys: "Esc", action: strings.t("hintClose") }
   ]
@@ -205,6 +250,8 @@ Item {
     root.opened = true
     root.filters = ThemeCatalog.filtersFromPayload(payload)
     root.selectedIndex = 0
+    root.sortMenuOpen = false
+    root.tipText = ""
     root.lastPointerX = -1
     root.lastPointerY = -1
     root.loadError = ""
@@ -316,9 +363,10 @@ Item {
   }
 
   function rebuild() {
+    searchTimer.stop()
     var previous = root.current ? root.current.name : ""
     var before = root.selectedIndex
-    root.filtered = ThemeCatalog.filterThemes(root.themes, root.filters, root.localNames, undefined, root.sort, root.collections)
+    root.filtered = ThemeCatalog.filterThemes(root.themes, root.filters, root.localNames, undefined, root.activeSort, root.collections)
     root.recount()
 
     // Keep the selection on the same theme when it survived the change.
@@ -491,12 +539,26 @@ Item {
     return root.localNames.indexOf(name) !== -1 && root.installedNames.indexOf(name) === -1
   }
 
-  function setSearch(next) {
+  // Typing shows in the field at once and filters a moment after the last
+  // key, so a fast typist pays for one pass over the catalog, not one a letter.
+  function setSearch(next, typing) {
     var filters = {}
     for (var key in root.filters) filters[key] = root.filters[key]
     filters.search = next
     root.filters = filters
-    root.rebuild()
+    if (typing === true) searchTimer.restart()
+    else root.rebuild()
+  }
+
+  Timer {
+    id: searchTimer
+    interval: 35
+    onTriggered: root.rebuild()
+  }
+
+  // Whatever is acted on has to be what the search now says.
+  function settle() {
+    if (searchTimer.running) root.rebuild()
   }
 
   function applyToggle(key) {
@@ -536,10 +598,39 @@ Item {
     root.scrollToSelection()
   }
 
-  function cycleSort() {
-    root.sort = ThemeCatalog.nextSort(root.sort)
+  // Everything this artist has listed: their name goes into the search.
+  function searchByArtist() {
+    root.settle()
+    if (!root.current || !root.current.artist) return
+    root.setSearch(root.current.artist)
+    root.scrollToSelection()
+  }
+
+  // Somewhere else in what is showing, for when nothing in particular is wanted.
+  function surprise() {
+    root.settle()
+    var count = root.filtered.length
+    if (count < 2) return
+    var pick = Math.floor(Math.random() * (count - 1))
+    if (pick >= root.selectedIndex) pick++
+    root.move(pick - root.selectedIndex, false)
+  }
+
+  function pickSort(key) {
+    root.sortMenuOpen = false
+    if (key === "closest") {
+      root.byCloseness = true
+    } else {
+      root.byCloseness = false
+      root.sort = key
+    }
     root.rebuild()
     root.scrollToSelection()
+  }
+
+  function cycleSort() {
+    var choices = root.sortChoices
+    root.pickSort(choices[(choices.indexOf(root.activeSort) + 1) % choices.length])
   }
 
   function clearFilters() {
@@ -562,6 +653,7 @@ Item {
   // Enter and the main button: install a theme that is not here yet, switch to
   // one that is, and do nothing for the one already in use.
   function primaryAction() {
+    root.settle()
     if (root.currentState === "available") root.runOnCurrent("install")
     else if (root.currentState === "installed") root.runOnCurrent("use")
   }
@@ -739,7 +831,8 @@ Item {
             if (slot >= 0 && slot < ThemeCatalog.TOGGLES.length) root.applyToggle(ThemeCatalog.TOGGLES[slot].key)
             else return
           } else if (event.key === Qt.Key_Escape) {
-            if (root.filters.search) root.setSearch("")
+            if (root.sortMenuOpen) root.sortMenuOpen = false
+            else if (root.filters.search) root.setSearch("")
             else if (ThemeCatalog.activeCount(root.filters) > 0) root.clearFilters()
             else root.dismiss()
           } else if (event.key === Qt.Key_Tab) {
@@ -747,9 +840,14 @@ Item {
           } else if (event.key === Qt.Key_Backtab) {
             root.cycleCollection(-1)
           } else if (event.key === Qt.Key_L && (event.modifiers & Qt.ControlModifier)) {
+            root.settle()
             if (root.current) root.searchByColor(root.current.accent)
+          } else if (event.key === Qt.Key_B && (event.modifiers & Qt.ControlModifier)) {
+            root.searchByArtist()
+          } else if (event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)) {
+            root.surprise()
           } else if (Util.editsFilter(event, root.filters.search)) {
-            root.setSearch(Util.editedFilter(event, root.filters.search))
+            root.setSearch(Util.editedFilter(event, root.filters.search), true)
           } else if (Util.readingKey(event) === Qt.Key_Left) {
             root.move(-1, true)
           } else if (Util.readingKey(event) === Qt.Key_Right) {
@@ -777,7 +875,7 @@ Item {
           } else if (event.key === Qt.Key_R && (event.modifiers & Qt.ControlModifier)) {
             root.refresh(true)
           } else if (event.text && event.text.length === 1 && event.text.charCodeAt(0) >= 32 && event.text.charCodeAt(0) !== 127) {
-            root.setSearch(root.filters.search + event.text)
+            root.setSearch(root.filters.search + event.text, true)
           } else {
             return
           }
@@ -922,6 +1020,7 @@ Item {
 
                     height: root.controlHeight - Style.spacing.xs * 2
                     label: modelData.label
+                    tip: root.toggleKeys(modelData.key)
                     count: root.counts[modelData.key]
                     active: root.mode === modelData.key
                     outlined: false
@@ -932,7 +1031,7 @@ Item {
             }
 
             Repeater {
-              model: ["featured", "onlyNew", "installed"]
+              model: ["featured", "onlyNew", "installed", "video"]
 
               Chip {
                 required property string modelData
@@ -940,21 +1039,37 @@ Item {
                 height: root.controlHeight
                 glyph: modelData === "featured" ? root.glyphStar : ""
                 label: ThemeCatalog.toggleLabel(modelData, root.tr)
+                tip: modelData === "video" ? strings.t("tipVideo").arg(root.toggleKeys(modelData))
+                  : root.toggleKeys(modelData)
                 count: root.counts[modelData]
                 active: root.filters[modelData] === true
                 onPicked: root.applyToggle(modelData)
               }
             }
 
+            // The orders drop down under it; Ctrl+S steps through them.
             Chip {
+              id: sortChip
               height: root.controlHeight
-              label: strings.t("sortBy").arg(root.searchColor
-                ? strings.t("sortClosest") : ThemeCatalog.sortLabel(root.sort, root.tr))
-              onPicked: root.cycleSort()
+              label: strings.t("sortBy").arg(ThemeCatalog.sortLabel(root.activeSort, root.tr))
+              active: root.sortMenuOpen
+              onPicked: {
+                var corner = sortChip.mapToItem(card, 0, sortChip.height)
+                root.sortMenuX = corner.x
+                root.sortMenuY = corner.y + Style.spacing.sm
+                root.sortMenuOpen = !root.sortMenuOpen
+              }
+            }
+
+            IconButton {
+              glyph: root.glyphShuffle
+              tip: strings.t("tipSurprise")
+              onPicked: root.surprise()
             }
 
             IconButton {
               glyph: root.glyphRefresh
+              tip: strings.t("tipRefresh")
               onPicked: root.refresh(true)
             }
 
@@ -1319,16 +1434,26 @@ Item {
                   }
                 }
 
+                // A click shows everything else this artist has listed.
                 Text {
                   textFormat: Text.PlainText
-                  width: parent.width
+                  width: Math.min(implicitWidth, parent.width)
                   visible: text !== ""
                   text: root.current && root.current.artist ? strings.t("byArtist").arg(root.current.artist) : ""
-                  color: root.foreground
-                  opacity: 0.6
+                  color: artistMouse.containsMouse ? root.accent : root.foreground
+                  opacity: artistMouse.containsMouse ? 1 : 0.6
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.body
+                  font.underline: artistMouse.containsMouse
                   elide: Text.ElideRight
+
+                  MouseArea {
+                    id: artistMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.searchByArtist()
+                  }
                 }
 
                 Text {
@@ -1592,6 +1717,74 @@ Item {
           }
         }
       }
+
+      // The sort orders, dropped under their chip. A click anywhere else on
+      // the card puts them away.
+      MouseArea {
+        anchors.fill: parent
+        visible: root.sortMenuOpen
+        onClicked: root.sortMenuOpen = false
+      }
+
+      Rectangle {
+        visible: root.sortMenuOpen
+        x: Math.min(root.sortMenuX, card.width - width - root.contentMargin)
+        y: root.sortMenuY
+        width: sortList.width + Style.spacing.sm * 2
+        height: sortList.height + Style.spacing.sm * 2
+        radius: root.innerRadius
+        color: root.background
+        border.width: 1
+        border.color: Util.alpha(root.accent, 0.7)
+
+        MouseArea { anchors.fill: parent; onClicked: {} }
+
+        Column {
+          id: sortList
+          x: Style.spacing.sm
+          y: Style.spacing.sm
+          spacing: Style.spacing.xxs
+
+          Repeater {
+            model: root.sortChoices
+
+            Chip {
+              required property string modelData
+
+              width: Math.max(implicitMenuWidth, sortChip.width - Style.spacing.sm * 2)
+              readonly property real implicitMenuWidth: Style.space(150)
+              height: root.controlHeight - Style.spacing.xs * 2
+              outlined: false
+              glyph: root.activeSort === modelData ? root.glyphCheck : ""
+              label: ThemeCatalog.sortLabel(modelData, root.tr)
+              active: root.activeSort === modelData
+              onPicked: root.pickSort(modelData)
+            }
+          }
+        }
+      }
+
+      Rectangle {
+        visible: root.tipText !== ""
+        x: Math.max(root.contentMargin, Math.min(root.tipX - width / 2, card.width - width - root.contentMargin))
+        y: root.tipY
+        width: tipLabel.implicitWidth + Style.spacing.lg * 2
+        height: tipLabel.implicitHeight + Style.spacing.md * 2
+        radius: root.innerRadius
+        color: root.background
+        border.width: 1
+        border.color: root.hairline
+
+        Text {
+          id: tipLabel
+          textFormat: Text.PlainText
+          anchors.centerIn: parent
+          text: root.tipText
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.bodySmall
+        }
+      }
     }
   }
 
@@ -1605,6 +1798,7 @@ Item {
     property var count: undefined
     property bool active: false
     property bool outlined: true
+    property string tip: ""
     signal picked()
 
     width: chipRow.width + Style.spacing.controlPaddingX * 2
@@ -1653,6 +1847,7 @@ Item {
       id: chipMouse
       anchors.fill: parent
       hoverEnabled: true
+      onContainsMouseChanged: root.hoverTip(chip, chip.tip, containsMouse)
       cursorShape: Qt.PointingHandCursor
       onClicked: chip.picked()
     }
@@ -1662,6 +1857,7 @@ Item {
     id: iconButton
 
     property string glyph: ""
+    property string tip: ""
     signal picked()
 
     width: root.controlHeight
@@ -1685,6 +1881,7 @@ Item {
       id: iconMouse
       anchors.fill: parent
       hoverEnabled: true
+      onContainsMouseChanged: root.hoverTip(iconButton, iconButton.tip, containsMouse)
       cursorShape: Qt.PointingHandCursor
       onClicked: iconButton.picked()
     }
