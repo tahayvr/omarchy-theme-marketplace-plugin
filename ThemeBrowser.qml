@@ -107,6 +107,14 @@ Item {
   // The commit each marketplace theme is pinned to, by its listed name, so a
   // theme the registry has validated a newer commit of can offer an update.
   property var installedCommits: ({})
+  // What an install or update here last came to, by theme: the commit the
+  // catalog listed when it started, and the commit the theme was pinned to
+  // once it finished. Both take the registry's live answer, which can be newer
+  // than the catalog on screen, so that pin against that listing is the newer
+  // one and not one waiting for an update. A catalog that has since listed
+  // another commit, or a pin that has since moved, is judged afresh.
+  property var settledCommits: ({})
+  property var settling: null
   // Every theme folder there is, the marketplace's and the user's own alike. A
   // folder without the marketplace's marker is the user's own copy: it can be
   // used, but the browser never installs over it or removes it.
@@ -133,6 +141,7 @@ Item {
   property string busyName: ""
   property string busyKind: ""
   property string busyTitle: ""
+  property string busyListed: ""
 
   // The theme in use, as omarchy-theme-set records it. Watched rather than
   // asked for, so a switch made from here or anywhere else shows at once.
@@ -283,6 +292,7 @@ Item {
       // The catalog read a few minutes ago is still the catalog: the registry
       // rebuilds every six hours. Only what is installed is asked again.
       root.loading = false
+      root.forgetMissingTiles()
       root.rebuild()
       root.scrollToSelection()
       root.requestTiles()
@@ -422,6 +432,14 @@ Item {
     tileProc.running = true
   }
 
+  // A tile that never arrived, for want of a network say, is asked for again
+  // the next time the browser opens, not on every scroll in between.
+  function forgetMissingTiles() {
+    for (var key in root.tilesAsked) {
+      if (!root.previewPaths["tile:" + key.slice(0, key.lastIndexOf("@"))]) delete root.tilesAsked[key]
+    }
+  }
+
   // A scroll or a keystroke asks once it settles, not at every step of it.
   Timer {
     id: tileTimer
@@ -521,6 +539,8 @@ Item {
     if (!theme || !theme.commit) return false
     if (root.installedNames.indexOf(theme.name) === -1) return false
     var pinned = root.installedCommits[theme.name]
+    var settled = root.settledCommits[theme.name]
+    if (settled && settled.listed === theme.commit && settled.pinned === pinned) return false
     return pinned !== undefined && pinned !== "" && pinned !== theme.commit
   }
 
@@ -664,23 +684,38 @@ Item {
 
     root.busyName = root.current.name
     root.busyTitle = root.current.title
+    root.busyListed = root.current.commit
     root.busyKind = kind
     root.statusMessage = ""
     actionProc.command = commands[kind].concat([root.current.name])
     actionProc.running = true
   }
 
+  // The pin is only known once the markers are read again, so the listing the
+  // action started from waits here for it.
+  function noteSettled(name, pinned) {
+    var settled = {}
+    for (var key in root.settledCommits) settled[key] = root.settledCommits[key]
+    settled[name] = { listed: root.settling.listed, pinned: pinned }
+    root.settling = null
+    root.settledCommits = settled
+  }
+
   function finishAction(exitCode) {
     var kind = root.busyKind
     var title = root.busyTitle
+    var name = root.busyName
+    var listed = root.busyListed
 
     root.busyName = ""
+    root.busyListed = ""
     root.busyKind = ""
     root.busyTitle = ""
     installedProc.running = true
     localProc.running = true
 
     if (exitCode === 0) {
+      if (kind === "install" || kind === "update") root.settling = { name: name, listed: listed }
       if (kind === "install") root.showStatus(strings.t("installedStatus").arg(title))
       else if (kind === "update") root.showStatus(strings.t("updatedStatus").arg(title))
       return
@@ -748,6 +783,7 @@ Item {
         }
         root.installedNames = names
         root.installedCommits = commits
+        if (root.settling) root.noteSettled(root.settling.name, commits[root.settling.name] || "")
         if (root.themes.length > 0) root.rebuild()
       }
     }
@@ -862,7 +898,7 @@ Item {
             root.primaryAction()
           } else if (event.key === Qt.Key_O && (event.modifiers & Qt.ControlModifier)) {
             root.openThemePage()
-          } else if (event.key === Qt.Key_U && (event.modifiers & Qt.ControlModifier)) {
+          } else if (event.key === Qt.Key_P && (event.modifiers & Qt.ControlModifier)) {
             if (root.canUpdate()) root.runOnCurrent("update")
           } else if (event.key === Qt.Key_S && (event.modifiers & Qt.ControlModifier)) {
             root.cycleSort()
@@ -1618,7 +1654,7 @@ Item {
                     width: secondaryRow.buttonWidth
                     visible: root.canUpdate()
                     label: strings.t("update")
-                    keys: "Ctrl+U"
+                    keys: "Ctrl+P"
                     onPicked: root.runOnCurrent("update")
                   }
 
@@ -1878,18 +1914,24 @@ Item {
       spacing: Style.spacing.md
 
       Text {
+        id: actionLabel
         textFormat: Text.PlainText
         anchors.verticalCenter: parent.verticalCenter
+        width: Math.min(implicitWidth, actionButton.width - Style.spacing.md * 2)
         text: actionButton.label
         color: root.foreground
         font.family: root.fontFamily
         font.pixelSize: Style.font.body
+        elide: Text.ElideRight
       }
 
+      // Three buttons share a narrow pane: the key gives way before the
+      // label runs into the next button.
       Text {
         textFormat: Text.PlainText
         anchors.verticalCenter: parent.verticalCenter
         visible: actionButton.keys !== ""
+          && actionLabel.implicitWidth + implicitWidth + Style.spacing.md * 3 <= actionButton.width
         text: actionButton.keys
         color: root.foreground
         opacity: 0.5
