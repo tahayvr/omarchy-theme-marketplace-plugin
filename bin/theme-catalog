@@ -27,7 +27,7 @@ fail() {
 
 usage() {
   cat <<USAGE
-Usage: theme-catalog [--refresh] [--full] [--entry <name> [--live]] [--previews]
+Usage: theme-catalog [--fresh] [--refresh] [--full] [--entry <name> [--live]] [--previews]
 
   (no flags)      Print the minimal catalog: one row per theme with the fields
                   browsing needs.
@@ -41,6 +41,7 @@ Usage: theme-catalog [--refresh] [--full] [--entry <name> [--live]] [--previews]
                   the arguments, or from stdin when none are given.
   --size <px>     Which rendition --previews reports: 480 for a grid tile,
                   1200 for a full preview. Defaults to 1200.
+  --fresh         Fetch the minimal catalog without falling back to stale data.
   --refresh       Re-fetch before answering, whatever the cache's age.
 USAGE
 }
@@ -65,14 +66,15 @@ fetch_catalog() {
   mkdir -p "$CACHE_DIR"
   tmp=$(mktemp "$CACHE_DIR/.$name.XXXXXX")
 
-  if curl --silent --location --fail --max-time 45 --output "$tmp" "$CATALOG_URL/v1/$name" &&
-    jq -e '.themes | arrays and (length > 0)' "$tmp" >/dev/null 2>&1; then
+  if curl --silent --location --proto-redir =https --max-redirs 3 --max-filesize 16777216 \
+    --fail --max-time 45 --output "$tmp" "$CATALOG_URL/v1/$name" &&
+    jq -e '.themes | arrays and (length > 0 and length <= 10000)' "$tmp" >/dev/null 2>&1; then
     mv -f "$tmp" "$file"
     return 0
   fi
 
   rm -f "$tmp"
-  [[ -f $file ]] || fail "could not fetch $name from $CATALOG_URL"
+  [[ $MODE != fresh && -f $file ]] || fail "could not fetch $name from $CATALOG_URL"
   echo "theme-catalog: could not refresh $name; using the cached copy." >&2
 }
 
@@ -176,6 +178,10 @@ NAMES=()
 
 while (( $# > 0 )); do
   case "$1" in
+  --fresh)
+    MODE="fresh"
+    shift
+    ;;
   --refresh)
     REFRESH=1
     shift
@@ -225,6 +231,10 @@ if [[ $MODE != "previews" ]] && (( ${#NAMES[@]} > 0 )); then
 fi
 
 case "$MODE" in
+fresh)
+  fetch_catalog catalog.min.json
+  cat "$CACHE_DIR/catalog.min.json"
+  ;;
 min)
   cat "$(catalog_file catalog.min.json)"
   ;;

@@ -186,6 +186,13 @@ assert_equal "an unlisted name yields nothing" "$(catalog --entry nope)" ""
 output=$(THEME_MARKETPLACE_CATALOG_URL="file://$TMP/gone" bash "$PLUGIN/bin/theme-catalog" --refresh 2>&1 >/dev/null)
 assert_contains "an unreachable catalog falls back to the cache" "$output" "using the cached copy"
 
+assert_equal "a fresh snapshot can seed release alerts" "$(catalog --fresh | jq -r '.themes[0].slug')" "alpha"
+if THEME_MARKETPLACE_CATALOG_URL="file://$TMP/gone" catalog --fresh >"$TMP/snapshot" 2>/dev/null; then
+  fail "a live snapshot refuses to use the cached copy"
+fi
+[[ ! -s $TMP/snapshot ]] || fail "an offline snapshot emits no stale listings"
+pass "an offline snapshot emits no stale listings"
+
 assert_equal "previews are fetched and reported by name" \
   "$(catalog --previews --size 480 alpha | cut -f1)" "alpha"
 

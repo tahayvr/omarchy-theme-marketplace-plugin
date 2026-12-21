@@ -60,9 +60,99 @@ Item {
     if (!key) return
     var next = Object.assign({}, root.library)
     next[field] = Library.toggle(next[field], key)
+    if (artist) {
+      if (!next.following.length) next.alerts = false
+      Library.startBaseline(next, key)
+    }
     root.saveLibrary(next)
+    if (artist && next.pending.length) Qt.callLater(root.requestBaseline)
     Library.mark(root.themes, next)
     root.rebuild()
+  }
+
+  function toggleAlerts() {
+    if (!root.library.alerts && (!root.library.following.length || !root.themes.length)) {
+      root.showStatus(strings.t("followFirst"))
+      return
+    }
+    var next = Object.assign({}, root.library, { alerts: !root.library.alerts })
+    Library.startBaseline(next)
+    root.saveLibrary(next)
+    root.showStatus(strings.t(next.alerts ? "alertsEnabled" : "alertsDisabled"))
+  }
+
+  function requestBaseline() {
+    if (!root.library.pending.length || baselineProc.running) return
+    baselineProc.artists = root.library.pending.slice()
+    baselineProc.running = true
+  }
+
+  Process {
+    id: baselineProc
+    property var artists: []
+    command: root.script("theme-catalog").concat(["--fresh"])
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var next = Library.finishBaseline(root.library, baselineProc.artists, ThemeCatalog.readCatalog(text))
+        if (next) {
+          root.saveLibrary(next)
+          if (next.pending.length) Qt.callLater(root.requestBaseline)
+        }
+      }
+    }
+  }
+
+  function checkReleases(doc) {
+    if (notifyProc.running) return
+    var result = Library.releases(root.library, doc)
+    if (!result) return
+    if (!result.items.length) {
+      root.saveLibrary(Library.afterDelivery(root.library, result, true))
+      return
+    }
+    var first = result.items[0]
+    var body = result.items.length === 1
+      ? strings.t("newRelease").arg(first.artist).arg(first.name)
+      : strings.tn("newReleases", result.items.length).arg(I18n.formatNumber(result.items.length))
+    notifyProc.batch = result
+    notifyProc.command = [root.omarchyPath + "/bin/omarchy-notification-send", strings.t("title"), body]
+    notifyProc.running = true
+    // Re-read the full catalog when the browser is next opened.
+    root.catalogReadAt = 0
+  }
+
+  Process {
+    id: notifyProc
+    property var batch: null
+    onExited: function(code, status) {
+      var next = Library.afterDelivery(root.library, batch, code === 0 && status === 0)
+      batch = null
+      if (next) root.saveLibrary(next)
+    }
+  }
+
+  // Keep the background check independent of the grid and its previews.
+  Timer {
+    interval: 6 * 60 * 60 * 1000
+    running: root.library.alerts && root.library.following.length > 0
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: {
+      root.requestBaseline()
+      if (root.library.pending.length < root.library.following.length && !catalogProc.running)
+        releaseProc.running = true
+    }
+  }
+
+  Process {
+    id: releaseProc
+    // Share the browser's cache so an announced theme is there on next open.
+    command: root.script("theme-catalog").concat(["--full"])
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.checkReleases(ThemeCatalog.readCatalog(text))
+    }
   }
 
   property bool opened: false
@@ -314,6 +404,7 @@ Item {
     localProc.running = true
 
     if (force === true) {
+      root.requestBaseline()
       root.refreshing = true
       root.catalogWarning = ""
       root.statusMessage = strings.t("refreshing")
@@ -355,6 +446,7 @@ Item {
       return
     }
 
+    root.checkReleases(doc)
     root.loadError = ""
     root.reportRefresh(previous)
     root.rebuild()
@@ -906,6 +998,8 @@ Item {
             if (root.current) root.searchByColor(root.current.accent)
           } else if (event.key === Qt.Key_B && (event.modifiers & Qt.ControlModifier)) {
             root.searchByArtist()
+          } else if (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier)) {
+            if (!event.isAutoRepeat) root.toggleAlerts()
           } else if ((event.key === Qt.Key_D || event.key === Qt.Key_F) && (event.modifiers & Qt.ControlModifier)) {
             if (!event.isAutoRepeat) root.toggleSaved(event.key === Qt.Key_F)
           } else if (event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)) {
@@ -1180,6 +1274,14 @@ Item {
                 active: root.filters[modelData] === true
                 onPicked: root.applyToggle(modelData)
               }
+            }
+
+            Chip {
+              height: root.controlHeight
+              label: strings.t(active ? "alertsOn" : "alertsOff")
+              active: root.library.alerts
+              tip: strings.t(active ? "tipAlertsOff" : "tipAlertsOn")
+              onPicked: root.toggleAlerts()
             }
           }
 
