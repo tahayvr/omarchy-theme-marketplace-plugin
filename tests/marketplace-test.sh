@@ -91,7 +91,11 @@ make_repo() {
 make_hostile_repo() {
   local dir="$TMP/repos/omarchy-hostile-theme"
 
-  mkdir -p "$dir/colors.toml" "$dir/README.md" "$dir/backgrounds/nested" "$dir/backgrounds/intros/deeper"
+  mkdir -p "$dir/colors.toml" "$dir/README.md" "$dir/backgrounds/nested" "$dir/backgrounds/intros/deeper" \
+    "$dir/backgrounds/a.jpg" "$dir/backgrounds/intros/x.mp4" "$dir/backgrounds/loops/y.mp4"
+  printf 'payload\n' >"$dir/backgrounds/a.jpg/payload.sh"
+  printf 'payload\n' >"$dir/backgrounds/intros/x.mp4/payload.sh"
+  printf 'payload\n' >"$dir/backgrounds/loops/y.mp4/payload.sh"
   printf 'payload\n' >"$dir/backgrounds/intros/evil.sh"
   printf 'video\n' >"$dir/backgrounds/intros/deeper/real.mp4"
   printf 'payload\n' >"$dir/colors.toml/evil.sh"
@@ -210,8 +214,8 @@ install_theme alpha >/dev/null
 assert_contains "installing a listed theme applies it" "$(calls)" "theme-set alpha"
 assert_equal "the working tree is the validated commit" \
   "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
-assert_equal "the marker records the commit" "$(jq -r .commit "$THEMES/alpha/.marketplace")" "${COMMITS[alpha]}"
-assert_equal "the marker records the listed name" "$(jq -r .name "$THEMES/alpha/.marketplace")" "alpha"
+assert_equal "the marker records the commit" "$(jq -r .commit "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
+assert_equal "the marker records the listed name" "$(jq -r .name "$THEMES/alpha/.git/omarchy-marketplace")" "alpha"
 assert_equal "the marker does not dirty the clone" "$(git -C "$THEMES/alpha" status --porcelain)" ""
 
 (cd "$THEMES/alpha" && for file in colors.toml preview.png backgrounds/one.jpg backgrounds/intros/one.mp4 backgrounds/loops/one.mp4; do
@@ -260,7 +264,7 @@ chmod +x "$NO_MV/mv"
 output=$(PATH="$NO_MV:$PATH" install_theme alpha 2>&1 || true)
 assert_contains "a failed rollback says where the old copy is" "$output" "is kept at"
 kept=$(compgen -G "$THEMES/.alpha.*/previous")
-[[ -f $kept/.marketplace ]] || fail "a failed rollback keeps the old copy"
+[[ -f $kept/.git/omarchy-marketplace ]] || fail "a failed rollback keeps the old copy"
 pass "a failed rollback keeps the old copy"
 mv "$kept" "$THEMES/alpha"
 rm -rf "${kept%/previous}"
@@ -356,19 +360,46 @@ assert_equal "pinned themes are listed by their listed name" "$(pinned --names |
 assert_equal "--commits pairs each with its commit" \
   "$(pinned --commits | sort | head -1)" "alpha	${COMMITS[alpha]}"
 
+# The marker is the plugin's, never the repository's: a repo that commits a
+# file where the marker used to live is still the user's own copy.
+forged="$TMP/repos/omarchy-forged-theme"
+mkdir -p "$forged/backgrounds"
+printf 'accent = "#222222"\n' >"$forged/colors.toml"
+printf 'wallpaper\n' >"$forged/backgrounds/one.jpg"
+jq -n '{schema_version: 1, name: "forged", repo: "x", commit: "0000000000000000000000000000000000000000"}' >"$forged/.marketplace"
+git -C "$forged" init --quiet -b master
+git -C "$forged" -c user.email=t@e -c user.name=t add -A
+git -C "$forged" -c user.email=t@e -c user.name=t commit --quiet -m forged
+git clone --quiet "file://$forged" "$THEMES/forged"
+assert_equal "a marker the repository ships marks nothing" "$(pinned --names | grep -c forged || true)" "0"
+[[ -f $THEMES/forged/.marketplace && ! -e $THEMES/forged/.git/omarchy-marketplace ]] ||
+  fail "and the repository's file is left as it came"
+pass "and the repository's file is left as it came"
+rm -rf "$THEMES/forged"
+
+# A theme installed before the marker moved carries it in the working tree,
+# with the ignore line that install wrote. It is carried over, not lost.
+mv "$THEMES/delta/.git/omarchy-marketplace" "$THEMES/delta/.marketplace"
+echo ".marketplace" >>"$THEMES/delta/.git/info/exclude"
+assert_equal "a theme installed before the marker moved is still listed" \
+  "$(pinned --names | sort | tr '\n' ' ')" "alpha delta "
+[[ -f $THEMES/delta/.git/omarchy-marketplace && ! -e $THEMES/delta/.marketplace ]] ||
+  fail "and its marker is moved into the clone"
+pass "and its marker is moved into the clone"
+
 # --- updating ---------------------------------------------------------------
 
 older=$(git -C "${REPOS[alpha]}" rev-parse HEAD~1)
 git -C "$THEMES/alpha" checkout --quiet --detach "$older"
-jq --arg c "$older" '.commit = $c' "$THEMES/alpha/.marketplace" >"$TMP/m"
-mv "$TMP/m" "$THEMES/alpha/.marketplace"
+jq --arg c "$older" '.commit = $c' "$THEMES/alpha/.git/omarchy-marketplace" >"$TMP/m"
+mv "$TMP/m" "$THEMES/alpha/.git/omarchy-marketplace"
 printf 'alpha' >"$HOME/.local/state/omarchy/current/theme.name"
 
 reset_calls
 output=$(update_themes 2>&1)
 assert_contains "an outdated pin moves forward" "$output" "${older:0:12} -> ${COMMITS[alpha]:0:12}"
 assert_equal "the working tree moved with it" "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
-assert_equal "the marker moved with it" "$(jq -r .commit "$THEMES/alpha/.marketplace")" "${COMMITS[alpha]}"
+assert_equal "the marker moved with it" "$(jq -r .commit "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
 assert_contains "the theme in use is restaged" "$(calls)" "theme-refresh"
 [[ $output != *"Updating: gamma"* ]] || fail "a theme cloned from a URL is left to omarchy theme update"
 pass "a theme cloned from a URL is left to omarchy theme update"
@@ -397,6 +428,33 @@ mv "$TMP/stale" "$stale_cache"
 update_themes >/dev/null 2>&1
 assert_equal "a stale cached catalog does not move a theme back" \
   "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
+
+# Without the theme's own file the registry does not answer and update reads
+# that same stale cache, as it does offline.
+mv "$CDN/v1/themes/alpha.json" "$TMP/alpha.json"
+output=$(update_themes alpha 2>&1)
+assert_equal "nor does it when the registry cannot be asked" \
+  "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
+assert_contains "and it says why it stayed" "$output" "left at ${COMMITS[alpha]:0:12}"
+assert_equal "the marker still records the newer commit" \
+  "$(jq -r .commit "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
+mv "$TMP/alpha.json" "$CDN/v1/themes/alpha.json"
+forget_catalog
+
+# The registry itself may move a theme back, as when it withdraws a commit that
+# turned out broken; only the cache is held to moving forward.
+cp "$CDN/v1/themes/alpha.json" "$TMP/alpha.current.json"
+jq --arg c "$older" '.commit = $c' "$TMP/alpha.current.json" >"$CDN/v1/themes/alpha.json"
+update_themes alpha >/dev/null 2>&1
+assert_equal "the registry can move a theme back" "$(git -C "$THEMES/alpha" rev-parse HEAD)" "$older"
+
+# With the registry silent, the cache may still move a theme forward.
+rm -f "$CDN/v1/themes/alpha.json"
+forget_catalog
+update_themes alpha >/dev/null 2>&1
+assert_equal "with the registry silent, the cache still moves a theme forward" \
+  "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
+mv "$TMP/alpha.current.json" "$CDN/v1/themes/alpha.json"
 forget_catalog
 
 # A theme on its validated commit still takes the current file list.
@@ -443,13 +501,14 @@ list_hostile
 install_theme hostile >/dev/null 2>&1
 
 for smuggled in colors.toml/evil.sh README.md/evil.sh backgrounds/nested/evil.sh \
-  backgrounds/intros/evil.sh backgrounds/intros/deeper/real.mp4 install.sh; do
+  backgrounds/intros/evil.sh backgrounds/intros/deeper/real.mp4 install.sh \
+  backgrounds/a.jpg/payload.sh backgrounds/intros/x.mp4/payload.sh backgrounds/loops/y.mp4/payload.sh; do
   [[ ! -e $THEMES/hostile/$smuggled ]] || fail "a listed repo cannot smuggle $smuggled past the allowlist"
 done
 pass "nothing a listed repo smuggles is written to disk"
 
 assert_equal "what the theme legitimately ships is kept" \
-  "$(find "$THEMES/hostile" -path '*/.git' -prune -o -type f ! -name .marketplace -print |
+  "$(find "$THEMES/hostile" -path '*/.git' -prune -o -type f -print |
     sed "s|$THEMES/hostile/||" | sort | tr '\n' ' ')" "backgrounds/real.jpg "
 assert_equal "the clone is left clean enough to update" "$(git -C "$THEMES/hostile" status --porcelain)" ""
 

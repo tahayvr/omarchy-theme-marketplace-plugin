@@ -1,0 +1,32 @@
+#!/bin/bash
+
+# Prints the path of a theme's marketplace marker, and exits nonzero when the
+# theme was not installed from the marketplace:
+#
+#   theme-marker <theme-dir>
+#
+# The marker is `.git/omarchy-marketplace`, where no repository can put a file
+# of its own. It used to be `.marketplace` in the working tree, which any theme
+# could commit: a URL install of such a repo then read as a marketplace one, so
+# install by name would replace the user's copy and update would detach it.
+#
+# Themes installed before the move are carried over here. The old file is
+# believed only when the clone's `.git/info/exclude` names it, a line the old
+# install wrote and no repository can ship; one that merely came with the
+# checkout is left alone and marks nothing.
+
+set -uo pipefail
+
+theme="${1:-}"
+marker="$theme/.git/omarchy-marketplace"
+legacy="$theme/.marketplace"
+
+[[ -n $theme && -d $theme/.git && ! -L $theme && ! -L $theme/.git ]] || exit 1
+
+if [[ ! -f $marker && -f $legacy && ! -L $legacy ]] &&
+  grep -qxF ".marketplace" "$theme/.git/info/exclude" 2>/dev/null; then
+  mv -f "$legacy" "$marker" 2>/dev/null
+fi
+
+[[ -f $marker && ! -L $marker ]] || exit 1
+echo "$marker"

@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # Lists the themes installed from the marketplace at a validated commit: the
-# folders under ~/.config/omarchy/themes that carry the .marketplace marker
-# theme-install leaves.
+# folders under ~/.config/omarchy/themes whose clone carries the marker
+# theme-install leaves (see theme-marker).
 #
 #   theme-pinned            one theme directory per line
 #   theme-pinned --names    the name the marketplace lists each one under,
@@ -15,6 +15,8 @@
 
 set -uo pipefail
 
+BIN_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
 mode="dirs"
 case "${1:-}" in
 --names) mode="names" ;;
@@ -24,11 +26,11 @@ esac
 status=1
 
 for theme in ~/.config/omarchy/themes/*; do
-  [[ ! -L $theme && -f $theme/.marketplace ]] || continue
+  marker=$(bash "$BIN_DIR/theme-marker" "$theme") || continue
 
   case "$mode" in
-  names) jq -r '.name // empty' "$theme/.marketplace" ;;
-  commits) jq -r 'select(.name) | "\(.name)\t\(.commit // "")"' "$theme/.marketplace" ;;
+  names) jq -r '.name // empty' "$marker" ;;
+  commits) jq -r 'select(.name) | "\(.name)\t\(.commit // "")"' "$marker" ;;
   *) echo "$theme" ;;
   esac
 

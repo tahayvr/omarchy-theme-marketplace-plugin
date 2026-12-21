@@ -54,7 +54,7 @@ A listed theme is a stranger's repository picked off a wall of previews, so the 
 
 - **Only colour and art is checked out.** The clone is a sparse, blobless checkout of `colors.toml`, `alacritty.toml`, `light.mode`, the preview image, licence and readme files, and the images and videos directly in `backgrounds/` (plus `backgrounds/intros/` and `backgrounds/loops/`). Scripts, Lua, editor configs and everything else never reach the disk, or even get downloaded. The list is in [`bin/theme-files`](bin/theme-files).
 - **It is pinned to the commit the marketplace validated.** The theme is checked out at that exact commit, not its branch, so nothing pushed after validation is installed. A repo that no longer has the commit is refused rather than installed at its latest.
-- **It installs under the listed name**, in `~/.config/omarchy/themes/<name>`, and a `.marketplace` marker beside it records the repo and commit (ignored by git and never staged by Omarchy).
+- **It installs under the listed name**, in `~/.config/omarchy/themes/<name>`, and a marker inside its clone, `.git/omarchy-marketplace`, records the repo and commit (never staged by Omarchy, and nothing a theme repository can ship itself).
 - **Your own copies are never touched.** A theme folder without the marker (one you cloned, made, or installed from a URL) or a symlink to your working copy is never installed over or removed from here; the marketplace labels it "Your copy".
 - **A failed install changes nothing.** The new copy is built beside the old one and swapped in only once it is pinned and marked.
 - Switching applies the theme with `omarchy-theme-set`, which still decides what may be staged out of any installed theme.
