@@ -30,7 +30,7 @@ For example, in `~/.config/hypr/bindings.lua` (pick a key that is free on your s
 o.bind("SUPER + ALT + T", "Theme marketplace", "omarchy-shell shell toggle tahayvr.theme-marketplace '{}'")
 ```
 
-The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"search":"#ff8800"}`, `{"collection":"winter"}`, `{"onlyNew":true}`, `{"installed":true}`, `{"video":true}`, and `{"refresh":true}` to re-download the catalog first.
+The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"search":"#ff8800"}`, `{"collection":"winter"}`, `{"onlyNew":true}`, `{"installed":true}`, `{"video":true}`, `{"favorites":true}`, `{"following":true}`, and `{"refresh":true}` to re-download the catalog first.
 
 | Keys | Action |
 | --- | --- |
@@ -43,10 +43,24 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 | Tab, Shift+Tab | Step through the collections |
 | Ctrl+L | Find themes coloured like the selected one |
 | Alt+1 to Alt+6 | Toggle Dark, Light, Featured, New, Installed, Video |
+| Alt+7, Alt+8 | Toggle Favorites, Following |
+| Ctrl+D | Save or unsave the selected theme |
+| Ctrl+F | Follow or unfollow its artist |
+| Ctrl+N | Turn release alerts on or off |
 | Ctrl+B | Show everything by the selected theme's artist |
 | Ctrl+G | Jump to a random theme in the list |
 | Ctrl+R | Refresh the catalog |
 | Esc | Clear the search, then the filters, then close |
+
+## Favorites and following
+
+Choose **Favorite** under a theme's artist to save it without installing it. Choose **Follow** to see everything that artist publishes. **Favorites** and **Following** above the grid work with search, collections and the other filters. Turn both on to see just your favorites from artists you follow.
+
+**Alerts** starts off. Follow an artist, then turn it on for an Omarchy notification when a new theme appears. The plugin checks the shared catalog at shell startup and every six hours while enabled, even with the browser closed. It uses the same cached catalog as browsing. Ctrl+R checks immediately. Your favorites and follows stay on your machine. Background checks download no previews.
+
+When you enable alerts or follow another artist with alerts on, the plugin fetches the current listing for a starting point. Offline, it waits for a successful check before announcing releases from that artist. Existing listings and updates to the same theme stay quiet. If the notification command fails, the plugin retries on the next check. Several releases in one check produce a single notification. Turn alerts off or unfollow the last artist to stop background checks.
+
+The plugin saves theme slugs, artist logins, alert preferences and release history in `~/.local/state/omarchy/tahayvr.theme-marketplace.json`. This file survives plugin removal.
 
 ## How themes are installed
 
@@ -80,6 +94,7 @@ Everything runs as you, from the plugin's `bin/` folder or Omarchy's own command
 | `bin/theme-update [name]` | Moves marketplace themes to their newest validated commit (`git`, `jq`, `omarchy-theme-refresh`) |
 | `bin/theme-pinned` | Lists the themes installed from the marketplace |
 | `omarchy-theme-set`, `omarchy-theme-remove` | Switch to and remove a theme |
+| `omarchy-notification-send` | Announce new themes from followed artists when alerts are on |
 | `omarchy-launch-browser` | Open a theme's page |
 
 Fetching a theme's own catalog entry at install time (`/v1/themes/<name>.json`) is how the marketplace counts installs; the request carries nothing about your machine.
@@ -96,6 +111,7 @@ Themes you installed stay in `~/.config/omarchy/themes/` and keep working; remov
 
 ```bash
 node tests/catalog.test.js
+node tests/library.test.js
 bash tests/marketplace-test.sh
 omarchy plugin validate .
 ```
