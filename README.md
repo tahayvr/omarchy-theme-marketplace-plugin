@@ -54,6 +54,8 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 
 ## Favorites and following
 
+Hover to preview themes. Click a theme or use the arrow keys to hold your selection while you move to the detail pane. Click another theme to change the selection. Hover previews return when you reopen the marketplace.
+
 Choose **Favorite** under a theme's artist to save it without installing it. Choose **Follow** to see everything that artist publishes. **Favorites** and **Following** above the grid work with search, collections and the other filters. Turn both on to see just your favorites from artists you follow.
 
 **Alerts** starts off. Follow an artist, then turn it on for an Omarchy notification when a new theme appears. The plugin checks the shared catalog at shell startup and every six hours while enabled, even with the browser closed. It uses the same cached catalog as browsing. Ctrl+R checks immediately. Your favorites and follows stay on your machine. Background checks download no previews.

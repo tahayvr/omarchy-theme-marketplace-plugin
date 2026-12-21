@@ -201,9 +201,9 @@ Item {
   property real sortMenuY: 0
   onSearchColorChanged: byCloseness = true
   property int selectedIndex: 0
-  // A still pointer gets hover events whenever tiles move under it, and each
-  // would steal the selection from the arrow keys. Only real movement claims
-  // it; -1 means the next event only records where the pointer is.
+  // Preview on hover until a click or key chooses a theme. Crossing other
+  // tiles on the way to the detail pane must leave that choice alone.
+  property bool previewOnHover: true
   property real lastPointerX: -1
   property real lastPointerY: -1
   property bool loading: false
@@ -376,6 +376,7 @@ Item {
     root.selectedIndex = 0
     root.sortMenuOpen = false
     root.tipText = ""
+    root.previewOnHover = true
     root.lastPointerX = -1
     root.lastPointerY = -1
     root.loadError = ""
@@ -778,10 +779,13 @@ Item {
 
   function move(delta, wrap) {
     if (root.filtered.length === 0) return
-    root.selectedIndex = ThemeCatalog.movedIndex(root.selectedIndex, root.filtered.length, delta, wrap)
+    root.selectTheme(ThemeCatalog.movedIndex(root.selectedIndex, root.filtered.length, delta, wrap))
     grid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
-    root.lastPointerX = -1
-    root.lastPointerY = -1
+  }
+
+  function selectTheme(index) {
+    root.previewOnHover = false
+    root.selectedIndex = index
   }
 
   function visibleRows() {
@@ -1484,14 +1488,15 @@ Item {
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
                   onPositionChanged: function(mouse) {
+                    if (!root.previewOnHover) return
                     var global = mapToGlobal(mouse.x, mouse.y)
                     if (root.pointerMovedTo(global.x, global.y)) root.selectedIndex = cell.index
                   }
                   // A click chooses; the pane says what Enter or a second
                   // click will do before it happens.
-                  onClicked: root.selectedIndex = cell.index
+                  onClicked: root.selectTheme(cell.index)
                   onDoubleClicked: {
-                    root.selectedIndex = cell.index
+                    root.selectTheme(cell.index)
                     root.primaryAction()
                   }
                 }
