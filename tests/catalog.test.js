@@ -285,4 +285,17 @@ for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
 }
 assert(combos === 1280, 'one walk counts what each filter would leave, across every combination')
 
+// Single-pass query() matches filterThemes() + counts(), adds hueCounts & updatesCount,
+// filters outdated themes, and honors curated collection order when sort is empty/'curated'.
+const qPair = Catalog.query(themes, { ...empty, collection: 'pair' }, ['beta'], today, '', collections, ['beta'])
+assertEqual(names(qPair.themes), 'beta alpha', 'query() keeps curated collection order when no explicit sort is given')
+assertEqual(qPair.updatesCount, 1, 'query() reports outdated count inside active filters')
+assertEqual(qPair.hueCounts.orange, 1, 'query() computes hueCounts')
+assertEqual(qPair.hueCounts.blue, 1, 'query() computes hueCounts for every hue')
+nodeAssert.deepStrictEqual(qPair.counts, Catalog.counts(themes, { ...empty, collection: 'pair' }, ['beta'], today, collections), 'query() counts match counts()')
+
+const qOutdated = Catalog.query(themes, { ...empty, outdated: true }, ['beta'], today, 'stars', collections, ['beta'])
+assertEqual(names(qOutdated.themes), 'beta', 'query() filters to outdated themes when filters.outdated is true')
+assertEqual(Catalog.newCutoff(today), '2026-08-30', 'newCutoff returns ISO date 14 days prior')
+
 console.log(`ok - ${passed} catalog assertions`)

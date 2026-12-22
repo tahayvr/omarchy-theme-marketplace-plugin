@@ -1,12 +1,19 @@
 // Pure logic for the theme marketplace: what a catalog entry looks like once
 // parsed, and which entries a set of filters leaves on screen. Kept out of the
-// QML so test/shell.d/theme-browser-test.sh can load it in Node.
+// QML so tests/catalog.test.js can load it in Node.
 
 var NEW_WINDOW_DAYS = 14
 
 // A theme name is about to be handed to omarchy-theme-install on a command
 // line, so the catalog is held to the same characters that command accepts.
 var THEME_NAME = /^[a-z0-9_][a-z0-9._+-]*$/
+
+var HUES = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"]
+var HUE_SWATCHES = {
+  red: "#f7768e", orange: "#ff9e64", yellow: "#e0af68", green: "#9ece6a",
+  teal: "#2ac3de", blue: "#7aa2f7", purple: "#bb9af7", pink: "#f5bde6",
+  gray: "#9099b2"
+}
 
 // Independent toggles, mirroring the flags omarchy-theme-browse takes. Dark and
 // light contradict, so turning one on turns the other off.
@@ -129,7 +136,8 @@ function parseCatalog(raw) {
     }
     entry.haystack = haystackOf(entry)
     entry.prose = proseOf(entry.description)
-    entry.accentLab = parseHex(entry.accent) ? toLab(parseHex(entry.accent)) : null
+    var accentHex = parseHex(entry.accent)
+    entry.accentLab = accentHex ? toLab(accentHex) : null
     out.push(entry)
   }
 
@@ -318,10 +326,14 @@ function paletteOf(colors) {
   return out
 }
 
+function newCutoff(today) {
+  var cutoff = new Date((today || new Date()).getTime() - NEW_WINDOW_DAYS * 86400000)
+  return cutoff.toISOString().slice(0, 10)
+}
+
 function isNew(theme, today) {
   if (!theme.addedAt) return false
-  var cutoff = new Date((today || new Date()).getTime() - NEW_WINDOW_DAYS * 86400000)
-  return theme.addedAt >= cutoff.toISOString().slice(0, 10)
+  return theme.addedAt >= newCutoff(today)
 }
 
 // A refresh is judged by whether the registry's build stamp moved, not by
@@ -541,9 +553,115 @@ function humanBytes(bytes, fmt) {
   return (mb < 10 ? number(mb, 1) : number(Math.round(mb), 0)) + " MB"
 }
 
+// Single-pass query used by the QML browser: computes filtered & sorted themes,
+// toggle/collection counts, per-hue counts, and outdated/update count in one walk.
+function query(themes, filters, installedNames, today, sort, collections, outdatedNames) {
+  var q = parseSearch(filters.search)
+  var lab = q.color ? toLab(q.color) : null
+  var offered = collections || []
+  var current = filters.collection ? collectionBySlug(offered, filters.collection) : null
+  var cutoff = newCutoff(today)
+  var installed = {}
+  var outdated = {}
+  var memberOf = {}
+  var members = null
+  var distances = {}
+  var countsOut = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, collections: { "": 0 } }
+  var hueCounts = {}
+  var updatesCount = 0
+  var out = []
+  var list = installedNames || []
+  var outList = outdatedNames || []
+  var i, j
+
+  for (i = 0; i < HUES.length; i++) hueCounts[HUES[i]] = 0
+  for (i = 0; i < list.length; i++) installed[list[i]] = true
+  for (i = 0; i < outList.length; i++) outdated[outList[i]] = true
+  for (i = 0; i < offered.length; i++) {
+    countsOut.collections[offered[i].slug] = 0
+    for (j = 0; j < offered[i].themes.length; j++) {
+      var mName = offered[i].themes[j]
+      if (!memberOf[mName]) memberOf[mName] = {}
+      memberOf[mName][offered[i].slug] = true
+    }
+  }
+  if (current) {
+    members = {}
+    for (i = 0; i < current.themes.length; i++) members[current.themes[i]] = i + 1
+  }
+
+  for (i = 0; i < themes.length; i++) {
+    var t = themes[i]
+    if (!matchesWords(t, q.words)) continue
+    var d = Infinity
+    if (lab) {
+      d = colorDistance(t, lab)
+      if (d > COLOR_REACH) continue
+      distances[t.name] = d
+    }
+
+    var isFeatured = t.featured === true
+    var isFresh = !!t.addedAt && t.addedAt >= cutoff
+    var isInstalled = installed[t.name] === true
+    var isOutdated = outdated[t.name] === true
+    var slugs = memberOf[t.name] || {}
+
+    var modeOk = (!filters.dark || t.mode === "dark") && (!filters.light || t.mode === "light")
+    var featOk = !filters.featured || isFeatured
+    var freshOk = !filters.onlyNew || isFresh
+    var instOk = !filters.installed || isInstalled
+    var collOk = !current || slugs[current.slug] === true
+    var videoOk = !filters.video || t.hasVideo === true
+    var hueOk = !filters.hue || t.hue === filters.hue
+    var updOk = !filters.outdated || isOutdated
+
+    if (modeOk && featOk && freshOk && instOk && collOk && videoOk && isOutdated && hueOk) {
+      updatesCount++
+    }
+
+    if (modeOk && featOk && freshOk && instOk && collOk && videoOk && updOk && t.hue && hueCounts[t.hue] !== undefined) {
+      hueCounts[t.hue]++
+    }
+
+    if (hueOk && updOk) {
+      if (modeOk && featOk && freshOk && instOk && collOk && t.hasVideo === true) countsOut.video++
+      if (videoOk) {
+        if (featOk && freshOk && instOk && collOk) {
+          countsOut.all++
+          if (t.mode === "dark") countsOut.dark++
+          if (t.mode === "light") countsOut.light++
+        }
+        if (modeOk && freshOk && instOk && collOk && isFeatured) countsOut.featured++
+        if (modeOk && featOk && instOk && collOk && isFresh) countsOut.onlyNew++
+        if (modeOk && featOk && freshOk && collOk && isInstalled) countsOut.installed++
+        if (modeOk && featOk && freshOk && instOk) {
+          countsOut.collections[""]++
+          for (var slug in slugs) countsOut.collections[slug]++
+        }
+      }
+    }
+
+    if (modeOk && featOk && freshOk && instOk && collOk && videoOk && hueOk && updOk) {
+      out.push(t)
+    }
+  }
+
+  if (lab && (!sort || sort === "closest")) {
+    out.sort(function(a, b) { return (distances[a.name] - distances[b.name]) || byTitle(a, b) })
+  } else if (members && (!sort || sort === "curated")) {
+    out.sort(function(a, b) { return (members[a.name] - members[b.name]) || byTitle(a, b) })
+  } else {
+    out.sort(compareFor(sort))
+  }
+
+  return { themes: out, counts: countsOut, hueCounts: hueCounts, updatesCount: updatesCount }
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     NEW_WINDOW_DAYS: NEW_WINDOW_DAYS,
+    HUES: HUES,
+    HUE_SWATCHES: HUE_SWATCHES,
     TOGGLES: TOGGLES,
     SORTS: SORTS,
     toggleLabel: toggleLabel,
@@ -551,6 +669,7 @@ if (typeof module !== "undefined") {
     sortLabel: sortLabel,
     countWith: countWith,
     counts: counts,
+    query: query,
     emptyFilters: emptyFilters,
     filtersFromPayload: filtersFromPayload,
     toggleFilter: toggleFilter,
@@ -568,6 +687,7 @@ if (typeof module !== "undefined") {
     toLab: toLab,
     generatedAt: generatedAt,
     paletteOf: paletteOf,
+    newCutoff: newCutoff,
     isNew: isNew,
     matches: matches,
     passes: passes,
