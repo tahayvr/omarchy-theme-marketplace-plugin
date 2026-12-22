@@ -16,6 +16,9 @@
 set -uo pipefail
 
 BIN_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+THEMES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes"
+
+shopt -s nullglob
 
 mode="dirs"
 case "${1:-}" in
@@ -24,17 +27,27 @@ case "${1:-}" in
 esac
 
 status=1
+dirs=()
+markers=()
 
-for theme in ~/.config/omarchy/themes/*; do
-  marker=$(bash "$BIN_DIR/theme-marker" "$theme") || continue
-
-  case "$mode" in
-  names) jq -r '.name // empty' "$marker" ;;
-  commits) jq -r 'select(.name) | "\(.name)\t\(.commit // "")"' "$marker" ;;
-  *) echo "$theme" ;;
-  esac
-
+for theme in "$THEMES_DIR"/*; do
+  [[ -d $theme/.git && ! -L $theme && ! -L $theme/.git ]] || continue
+  marker="$theme/.git/omarchy-marketplace"
+  if [[ ! -f $marker && -f $theme/.marketplace && ! -L $theme/.marketplace ]]; then
+    marker=$(bash "$BIN_DIR/theme-marker" "$theme") || continue
+  fi
+  [[ -f $marker && ! -L $marker ]] || continue
+  dirs+=("$theme")
+  markers+=("$marker")
   status=0
 done
+
+if (( status == 0 )); then
+  case "$mode" in
+  names) jq -r '.name // empty' "${markers[@]}" ;;
+  commits) jq -r 'select(.name) | "\(.name)\t\(.commit // "")"' "${markers[@]}" ;;
+  *) printf '%s\n' "${dirs[@]}" ;;
+  esac
+fi
 
 exit $status

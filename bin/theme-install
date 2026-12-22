@@ -15,7 +15,7 @@
 set -uo pipefail
 
 BIN_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-THEMES_DIR="$HOME/.config/omarchy/themes"
+THEMES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes"
 
 # The name is joined into a path that is about to be replaced, and then names a
 # directory the rest of Omarchy passes around by name. So it is held to the
@@ -51,10 +51,9 @@ clone_listed_theme() {
     return 1
   fi
 
-  if ! bash "$BIN_DIR/theme-files" | git -C "$path" sparse-checkout set --no-cone --stdin ||
-    ! git -C "$path" checkout --quiet; then
+  if ! bash "$BIN_DIR/theme-files" | git -C "$path" sparse-checkout set --no-cone --stdin; then
     rm -rf "$path"
-    echo "Error: Failed to check out the theme's files."
+    echo "Error: Failed to configure the theme's sparse file list."
     return 1
   fi
 }
@@ -154,7 +153,11 @@ install_from_catalog() {
     return 1
   fi
 
-  mark_theme "$staging/theme" "$name" "$repo" "$commit"
+  if ! mark_theme "$staging/theme" "$name" "$repo" "$commit"; then
+    rm -rf "$staging"
+    echo "Error: Could not write marketplace marker for '$name'."
+    return 1
+  fi
 
   # The installed copy is moved aside, not deleted, until the new one is in
   # place, so a failed swap can put it back.

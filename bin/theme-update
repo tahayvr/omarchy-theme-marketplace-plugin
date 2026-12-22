@@ -119,9 +119,13 @@ update_pinned() {
   fi
   git -C "$theme" checkout --quiet --detach "$latest" || return 1
 
-  jq --arg commit "$latest" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '.commit = $commit | .installed_at = $at' "$theme/.git/omarchy-marketplace" >"$theme/.git/omarchy-marketplace.new" &&
-    mv -f "$theme/.git/omarchy-marketplace.new" "$theme/.git/omarchy-marketplace"
+  if ! jq --arg commit "$latest" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '.commit = $commit | .installed_at = $at' "$theme/.git/omarchy-marketplace" >"$theme/.git/omarchy-marketplace.new" ||
+    ! mv -f "$theme/.git/omarchy-marketplace.new" "$theme/.git/omarchy-marketplace"; then
+    rm -f "$theme/.git/omarchy-marketplace.new"
+    echo "  could not update marketplace marker"
+    return 1
+  fi
 
   echo "  ${installed:0:12} -> ${latest:0:12}"
   THEME_MOVED=1
@@ -130,7 +134,7 @@ update_pinned() {
 only="${1:-}"
 mapfile -t themes < <(bash "$BIN_DIR/theme-pinned")
 
-THEME_NAME_PATH="$HOME/.local/state/omarchy/current/theme.name"
+THEME_NAME_PATH="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme.name"
 moved=()
 status=0
 found=0
