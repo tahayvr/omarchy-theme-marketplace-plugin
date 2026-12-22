@@ -5,6 +5,7 @@
 // Run with: node tests/catalog.test.js
 "use strict"
 const path = require("path")
+const fs = require("fs")
 const nodeAssert = require("assert")
 
 let passed = 0
@@ -297,5 +298,18 @@ nodeAssert.deepStrictEqual(qPair.counts, Catalog.counts(themes, { ...empty, coll
 const qOutdated = Catalog.query(themes, { ...empty, outdated: true }, ['beta'], today, 'stars', collections, ['beta'])
 assertEqual(names(qOutdated.themes), 'beta', 'query() filters to outdated themes when filters.outdated is true')
 assertEqual(Catalog.newCutoff(today), '2026-08-30', 'newCutoff returns ISO date 14 days prior')
+
+// Every translation key referenced in QML must exist in i18n/en.json.
+const pluginRoot = path.join(__dirname, '..')
+const i18n = JSON.parse(fs.readFileSync(path.join(pluginRoot, 'i18n/en.json'), 'utf8'))
+const qmlFiles = ['ThemeBrowser.qml', 'BarWidget.qml', 'components/PreviewLightbox.qml']
+const missingKeys = []
+for (const rel of qmlFiles) {
+  const src = fs.readFileSync(path.join(pluginRoot, rel), 'utf8')
+  for (const m of src.matchAll(/strings\.tn?\(\s*"([^"]+)"/g)) {
+    if (!(m[1] in i18n)) missingKeys.push(`${rel}: ${m[1]}`)
+  }
+}
+assertDeepEqual(missingKeys, [], 'every strings.t/tn key used in QML exists in i18n/en.json')
 
 console.log(`ok - ${passed} catalog assertions`)
