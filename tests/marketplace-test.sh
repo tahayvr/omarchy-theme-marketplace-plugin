@@ -171,6 +171,7 @@ chmod +x "$STUBS"/*
 export HOME="$HOME_DIR"
 export XDG_CACHE_HOME="$HOME_DIR/.cache"
 export XDG_CONFIG_HOME="$HOME_DIR/.config"
+export XDG_STATE_HOME="$HOME_DIR/.local/state"
 export THEME_MARKETPLACE_CATALOG_URL="file://$CDN"
 export TEST_CALLS="$CALLS"
 export PATH="$STUBS:$OMARCHY_BIN:$PATH"
