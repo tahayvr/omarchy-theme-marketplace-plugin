@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "ThemeCatalog.js" as ThemeCatalog
+import "components"
 
 // A wall of theme previews with the selected one written out beside it. The
 // catalog, the previews, the install and the update are the plugin's own
@@ -20,7 +21,7 @@ Item {
   id: root
 
   readonly property string pluginId: "tahayvr.theme-marketplace"
-  property string omarchyPath: Quickshell.env("OMARCHY_PATH")
+  property string omarchyPath: Quickshell.env("OMARCHY_PATH") || (Quickshell.env("HOME") + "/.local/share/omarchy")
   // The plugin's scripts are run through bash, so they work whether or not the
   // copy the plugin was installed as kept their executable bits.
   readonly property string binDir: String(Qt.resolvedUrl("bin")).replace(/^file:\/\//, "")
@@ -46,6 +47,9 @@ Item {
   readonly property string activeSort: searchColor && byCloseness ? "closest" : sort
   readonly property var sortChoices: (searchColor ? ["closest"] : []).concat(ThemeCatalog.SORTS)
   property bool sortMenuOpen: false
+  property int sortHighlightIndex: 0
+  property bool lightboxOpen: false
+  property bool confirmingRemove: false
   // What the control under a resting pointer is for, shown just below it.
   property string tipText: ""
   property string tipPending: ""
@@ -103,13 +107,18 @@ Item {
   // The curators' collections that are in season, from the same catalog.
   property var collections: []
   property var collectionCounts: ({})
+  property var hueCounts: ({})
+  property int updatesCount: 0
   readonly property var currentCollection: ThemeCatalog.collectionBySlug(collections, filters.collection)
   // The colour the search asks for, "#rrggbb", when it asks for one.
   readonly property string searchColor: ThemeCatalog.searchColor(filters.search)
   property var installedNames: []
+  property var installedSet: ({})
   // The commit each marketplace theme is pinned to, by its listed name, so a
   // theme the registry has validated a newer commit of can offer an update.
   property var installedCommits: ({})
+  property var outdatedNames: []
+  property var outdatedSet: ({})
   // What an install or update here last came to, by theme: the commit the
   // catalog listed when it started, and the commit the theme was pinned to
   // once it finished. Both take the registry's live answer, which can be newer
@@ -122,7 +131,9 @@ Item {
   // folder without the marketplace's marker is the user's own copy: it can be
   // used, but the browser never installs over it or removes it.
   property var localNames: []
-  readonly property string themesDir: Quickshell.env("HOME") + "/.config/omarchy/themes"
+  property var localSet: ({})
+  property string newCutoff: ThemeCatalog.newCutoff()
+  readonly property string themesDir: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/themes"
   // How many themes each filter would leave, shown beside it.
   property var counts: ({})
   // Mutated in place as tiles arrive one line at a time; bindings depend on the
@@ -145,11 +156,12 @@ Item {
   property string busyKind: ""
   property string busyTitle: ""
   property string busyListed: ""
+  property string actionStderr: ""
 
   // The theme in use, as omarchy-theme-set records it. Watched rather than
   // asked for, so a switch made from here or anywhere else shows at once.
   property Commons.WatchedFile activeThemeFile: Commons.WatchedFile {
-    path: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme.name"
+    path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/current/theme.name"
   }
   readonly property string activeName: String(activeThemeFile.text || "").trim()
 
@@ -168,13 +180,14 @@ Item {
   readonly property int innerRadius: Math.max(2, cornerRadius - 2)
   property string fontFamily: Style.font.menuFamily
 
-  // Nerd Font glyphs: search, refresh, close, star, check, shuffle.
+  // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video.
   readonly property string glyphShuffle: "\uf074"
   readonly property string glyphSearch: ""
   readonly property string glyphRefresh: ""
   readonly property string glyphClose: ""
   readonly property string glyphStar: ""
   readonly property string glyphCheck: ""
+  readonly property string glyphVideo: "\uf03d"
 
   property int contentMargin: Style.spacing.panelPadding
   property int contentSpacing: Style.spacing.xxl
@@ -257,10 +270,13 @@ Item {
     root.filters = ThemeCatalog.filtersFromPayload(payload)
     root.selectedIndex = 0
     root.sortMenuOpen = false
+    root.lightboxOpen = false
+    root.confirmingRemove = false
     root.tipText = ""
     root.lastPointerX = -1
     root.lastPointerY = -1
     root.loadError = ""
+    root.newCutoff = ThemeCatalog.newCutoff()
     root.refresh(payload.refresh === true)
     Qt.callLater(function() { searchInput.forceActiveFocus() })
   }
@@ -339,7 +355,8 @@ Item {
   readonly property string cacheFallbackMessage: strings.t("cachedCopy")
 
   function fellBackToCache() {
-    return root.catalogWarning.indexOf("could not refresh") !== -1
+    return root.catalogWarning.indexOf("offline-cache") !== -1
+      || root.catalogWarning.indexOf("could not refresh") !== -1
   }
 
   function reportRefresh(previous) {
@@ -369,12 +386,53 @@ Item {
     onTriggered: root.statusMessage = ""
   }
 
+  function recomputeSets() {
+    var inst = {}
+    var i
+    for (i = 0; i < root.installedNames.length; i++) inst[root.installedNames[i]] = true
+    root.installedSet = inst
+
+    var loc = {}
+    for (i = 0; i < root.localNames.length; i++) loc[root.localNames[i]] = true
+    root.localSet = loc
+
+    var outNames = []
+    var outMap = {}
+    for (i = 0; i < root.themes.length; i++) {
+      var t = root.themes[i]
+      if (root.isOutdated(t)) {
+        outNames.push(t.name)
+        outMap[t.name] = true
+      }
+    }
+    root.outdatedNames = outNames
+    root.outdatedSet = outMap
+  }
+
+  // Coalesce startup/refresh completions (installedProc, localProc, catalogProc)
+  // so only one filter+sort+count walk runs per burst.
+  Timer {
+    id: rebuildTimer
+    interval: 10
+    onTriggered: root.rebuild()
+  }
+
+  function scheduleRebuild() {
+    rebuildTimer.restart()
+  }
+
   function rebuild() {
     searchTimer.stop()
+    rebuildTimer.stop()
+    root.recomputeSets()
     var previous = root.current ? root.current.name : ""
     var before = root.selectedIndex
-    root.filtered = ThemeCatalog.filterThemes(root.themes, root.filters, root.localNames, undefined, root.activeSort, root.collections)
-    root.recount()
+    var res = ThemeCatalog.query(root.themes, root.filters, root.localNames, undefined, root.activeSort, root.collections, root.outdatedNames)
+    root.filtered = res.themes
+    root.collectionCounts = res.counts.collections
+    root.counts = res.counts
+    root.hueCounts = res.hueCounts
+    root.updatesCount = res.updatesCount
 
     // Keep the selection on the same theme when it survived the change.
     var index = 0
@@ -390,12 +448,6 @@ Item {
     // second must not scroll the grid out from under the reader.
     if (root.selectedIndex !== before) root.scrollToSelection()
     tileTimer.restart()
-  }
-
-  function recount() {
-    var c = ThemeCatalog.counts(root.themes, root.filters, root.localNames, undefined, root.collections)
-    root.collectionCounts = c.collections
-    root.counts = c
   }
 
   function scrollToSelection() {
@@ -426,7 +478,7 @@ Item {
       var key = theme.name + "@" + theme.commit
       if (root.tilesAsked[key]) continue
       root.tilesAsked[key] = true
-      names.push(theme.name)
+      names.push(theme.commit ? theme.name + ":" + theme.commit : theme.name)
     }
 
     root.tilesWanted = false
@@ -474,7 +526,8 @@ Item {
       return
     }
     root.pendingPreview = null
-    previewProc.command = root.script("theme-catalog").concat(["--previews", "--size", "1200", theme.name])
+    var arg = theme.commit ? theme.name + ":" + theme.commit : theme.name
+    previewProc.command = root.script("theme-catalog").concat(["--previews", "--size", "1200", arg])
     previewProc.running = true
   }
 
@@ -543,7 +596,7 @@ Item {
   }
 
   function isInstalled(name) {
-    return root.localNames.indexOf(name) !== -1 || root.installedNames.indexOf(name) !== -1
+    return root.localSet[name] === true || root.installedSet[name] === true
   }
 
   // Installed by the marketplace (its clone carries the omarchy-marketplace marker,
@@ -554,7 +607,7 @@ Item {
   // pinned theme, so the marketplace does.
   function isOutdated(theme) {
     if (!theme || !theme.commit) return false
-    if (root.installedNames.indexOf(theme.name) === -1) return false
+    if (root.installedSet[theme.name] !== true) return false
     var pinned = root.installedCommits[theme.name]
     var settled = root.settledCommits[theme.name]
     if (settled && settled.listed === theme.commit && settled.pinned === pinned) return false
@@ -567,7 +620,7 @@ Item {
   }
 
   function isOwnCopy(name) {
-    return root.localNames.indexOf(name) !== -1 && root.installedNames.indexOf(name) === -1
+    return root.localSet[name] === true && root.installedSet[name] !== true
   }
 
   // Typing shows in the field at once and filters a moment after the last
@@ -610,6 +663,24 @@ Item {
     var filters = {}
     for (var key in root.filters) filters[key] = root.filters[key]
     filters.collection = slug
+    root.filters = filters
+    root.rebuild()
+    root.scrollToSelection()
+  }
+
+  function setHue(hue) {
+    var filters = {}
+    for (var key in root.filters) filters[key] = root.filters[key]
+    filters.hue = filters.hue === hue ? "" : hue
+    root.filters = filters
+    root.rebuild()
+    root.scrollToSelection()
+  }
+
+  function toggleOutdated() {
+    var filters = {}
+    for (var key in root.filters) filters[key] = root.filters[key]
+    filters.outdated = filters.outdated !== true
     root.filters = filters
     root.rebuild()
     root.scrollToSelection()
@@ -691,6 +762,7 @@ Item {
 
   function runOnCurrent(kind) {
     if (!root.current || root.busyName) return
+    root.confirmingRemove = false
 
     var commands = {
       install: root.script("theme-install"),
@@ -703,9 +775,32 @@ Item {
     root.busyTitle = root.current.title
     root.busyListed = root.current.commit
     root.busyKind = kind
+    root.actionStderr = ""
     root.statusMessage = ""
     actionProc.command = commands[kind].concat([root.current.name])
     actionProc.running = true
+  }
+
+  function runUpdateAll() {
+    if (root.busyName || root.outdatedNames.length === 0) return
+    root.confirmingRemove = false
+    root.busyName = "__all__"
+    root.busyTitle = strings.t("updateAll")
+    root.busyListed = ""
+    root.busyKind = "updateAll"
+    root.actionStderr = ""
+    root.statusMessage = ""
+    actionProc.command = root.script("theme-update")
+    actionProc.running = true
+  }
+
+  function handleRemoveClick() {
+    if (!root.current || root.busyName) return
+    if (!root.confirmingRemove) {
+      root.confirmingRemove = true
+      return
+    }
+    root.runOnCurrent("remove")
   }
 
   // The pin is only known once the markers are read again, so the listing the
@@ -723,11 +818,13 @@ Item {
     var title = root.busyTitle
     var name = root.busyName
     var listed = root.busyListed
+    var errLine = String(root.actionStderr || "").trim().split("\n")[0] || ""
 
     root.busyName = ""
     root.busyListed = ""
     root.busyKind = ""
     root.busyTitle = ""
+    root.actionStderr = ""
     installedProc.running = true
     localProc.running = true
 
@@ -735,13 +832,17 @@ Item {
       if (kind === "install" || kind === "update") root.settling = { name: name, listed: listed }
       if (kind === "install") root.showStatus(strings.t("installedStatus").arg(title))
       else if (kind === "update") root.showStatus(strings.t("updatedStatus").arg(title))
+      else if (kind === "updateAll") root.showStatus(strings.t("updateAllStatus"))
       return
     }
 
-    if (kind === "install") root.showStatus(strings.t("installFailed").arg(title))
-    else if (kind === "update") root.showStatus(strings.t("updateFailed").arg(title))
-    else if (kind === "use") root.showStatus(strings.t("useFailed").arg(title))
-    else root.showStatus(strings.t("removeFailed").arg(title))
+    var base
+    if (kind === "install") base = strings.t("installFailed").arg(title)
+    else if (kind === "update") base = strings.t("updateFailed").arg(title)
+    else if (kind === "updateAll") base = strings.t("updateAllFailed")
+    else if (kind === "use") base = strings.t("useFailed").arg(title)
+    else base = strings.t("removeFailed").arg(title)
+    root.showStatus(errLine ? base + " · " + errLine : base)
   }
 
   function openThemePage() {
@@ -750,7 +851,11 @@ Item {
       "https://themes.omarchy.org/themes/" + root.current.name])
   }
 
-  onCurrentChanged: if (root.current) root.requestPreview(root.current)
+  onCurrentChanged: {
+    root.confirmingRemove = false
+    detailFlick.contentY = 0
+    if (root.current) root.requestPreview(root.current)
+  }
 
   Process {
     id: catalogProc
@@ -777,7 +882,7 @@ Item {
       onStreamFinished: {
         var names = String(text || "").trim()
         root.localNames = names ? names.split("\n") : []
-        if (root.themes.length > 0) root.rebuild()
+        if (root.themes.length > 0) root.scheduleRebuild()
       }
     }
   }
@@ -801,7 +906,7 @@ Item {
         root.installedNames = names
         root.installedCommits = commits
         if (root.settling) root.noteSettled(root.settling.name, commits[root.settling.name] || "")
-        if (root.themes.length > 0) root.rebuild()
+        if (root.themes.length > 0) root.scheduleRebuild()
       }
     }
   }
@@ -812,6 +917,10 @@ Item {
   Process {
     id: actionProc
     environment: ({ GIT_TERMINAL_PROMPT: "0" })
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.actionStderr = String(text || "")
+    }
     onExited: function(exitCode) { root.finishAction(exitCode) }
   }
 
@@ -884,10 +993,18 @@ Item {
             var slot = event.key - Qt.Key_1
             if (slot >= 0 && slot < ThemeCatalog.TOGGLES.length) root.applyToggle(ThemeCatalog.TOGGLES[slot].key)
             else return
+          } else if (root.sortMenuOpen && event.key === Qt.Key_Up) {
+            root.sortHighlightIndex = (root.sortHighlightIndex - 1 + root.sortChoices.length) % root.sortChoices.length
+          } else if (root.sortMenuOpen && event.key === Qt.Key_Down) {
+            root.sortHighlightIndex = (root.sortHighlightIndex + 1) % root.sortChoices.length
+          } else if (root.sortMenuOpen && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
+            root.pickSort(root.sortChoices[root.sortHighlightIndex])
           } else if (event.key === Qt.Key_Escape) {
-            if (root.sortMenuOpen) root.sortMenuOpen = false
+            if (root.lightboxOpen) root.lightboxOpen = false
+            else if (root.sortMenuOpen) root.sortMenuOpen = false
+            else if (root.confirmingRemove) root.confirmingRemove = false
             else if (root.filters.search) root.setSearch("")
-            else if (ThemeCatalog.activeCount(root.filters) > 0) root.clearFilters()
+            else if (ThemeCatalog.activeCount(root.filters) > 0 || root.filters.outdated === true) root.clearFilters()
             else root.dismiss()
           } else if (event.key === Qt.Key_Tab) {
             root.cycleCollection(1)
@@ -1013,6 +1130,7 @@ Item {
               anchors.leftMargin: Style.spacing.lg
               anchors.verticalCenter: parent.verticalCenter
               width: parent.width - searchGlyph.width - Style.spacing.xl * 3
+                - (clearSearchBtn.visible ? clearSearchBtn.width + Style.spacing.md : 0)
                 - (searchSwatch.visible ? searchSwatch.width + Style.spacing.xl : 0)
               color: root.foreground
               font.family: root.fontFamily
@@ -1040,6 +1158,31 @@ Item {
               width: Math.max(1, Style.space(2))
               height: Style.font.subtitle + Style.spacing.xs
               color: root.accent
+            }
+
+            // Mouse clear button for the search field.
+            Text {
+              id: clearSearchBtn
+              textFormat: Text.PlainText
+              visible: root.filters.search !== ""
+              anchors.right: searchSwatch.visible ? searchSwatch.left : parent.right
+              anchors.rightMargin: Style.spacing.lg
+              anchors.verticalCenter: parent.verticalCenter
+              text: root.glyphClose
+              color: clearSearchMouse.containsMouse ? root.accent : root.foreground
+              opacity: clearSearchMouse.containsMouse ? 1 : 0.6
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+
+              MouseArea {
+                id: clearSearchMouse
+                anchors.fill: parent
+                anchors.margins: -Style.spacing.sm
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onContainsMouseChanged: root.hoverTip(parent, strings.t("tipClearSearch"), containsMouse)
+                onClicked: root.setSearch("")
+              }
             }
 
             // The colour being searched for, so a hex code can be seen.
@@ -1114,6 +1257,23 @@ Item {
               }
             }
 
+            Chip {
+              visible: root.updatesCount > 0 || root.filters.outdated === true
+              height: root.controlHeight
+              label: strings.t("filterUpdates")
+              count: root.compact ? undefined : root.updatesCount
+              active: root.filters.outdated === true
+              onPicked: root.toggleOutdated()
+            }
+
+            Chip {
+              visible: root.outdatedNames.length > 0
+              height: root.controlHeight
+              label: strings.t("updateAll")
+              tip: strings.t("tipUpdateAll")
+              onPicked: root.runUpdateAll()
+            }
+
             // The orders drop down under it; Ctrl+S steps through them.
             Chip {
               id: sortChip
@@ -1125,6 +1285,7 @@ Item {
                 var corner = sortChip.mapToItem(card, 0, sortChip.height)
                 root.sortMenuX = corner.x
                 root.sortMenuY = corner.y + Style.spacing.sm
+                root.sortHighlightIndex = Math.max(0, root.sortChoices.indexOf(root.activeSort))
                 root.sortMenuOpen = !root.sortMenuOpen
               }
             }
@@ -1155,49 +1316,87 @@ Item {
           color: root.hairline
         }
 
-        // ------------------------------------------------------- collections
+        // ------------------------------------------------- collections + hues
         Item {
           id: collectionBar
           width: parent.width
           height: root.controlHeight
-          visible: root.collections.length > 0
+          visible: root.collections.length > 0 || root.themes.length > 0
 
-          Row {
-            id: collectionChips
+          Flickable {
+            id: collectionFlick
             anchors.left: parent.left
+            anchors.right: collectionDesc.visible ? collectionDesc.left : parent.right
+            anchors.rightMargin: collectionDesc.visible ? Style.spacing.xxl : 0
             anchors.verticalCenter: parent.verticalCenter
-            spacing: Style.spacing.md
+            height: root.controlHeight
+            contentWidth: collectionChips.width
+            contentHeight: height
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            clip: true
 
-            Chip {
-              height: root.controlHeight
-              label: strings.t("collectionAll")
-              tip: strings.t("tipCollections")
-              count: root.collectionCounts[""]
-              active: root.filters.collection === ""
-              onPicked: root.setCollection("")
-            }
-
-            Repeater {
-              model: root.collections
+            Row {
+              id: collectionChips
+              anchors.verticalCenter: parent.verticalCenter
+              spacing: Style.spacing.md
 
               Chip {
-                required property var modelData
-
+                visible: root.collections.length > 0
                 height: root.controlHeight
-                label: modelData.title
+                label: strings.t("collectionAll")
                 tip: strings.t("tipCollections")
-                count: root.collectionCounts[modelData.slug]
-                active: root.filters.collection === modelData.slug
-                onPicked: root.setCollection(modelData.slug)
+                count: root.collectionCounts[""]
+                active: root.filters.collection === ""
+                onPicked: root.setCollection("")
+              }
+
+              Repeater {
+                model: root.collections
+
+                Chip {
+                  required property var modelData
+
+                  height: root.controlHeight
+                  label: modelData.title
+                  tip: strings.t("tipCollections")
+                  count: root.collectionCounts[modelData.slug]
+                  active: root.filters.collection === modelData.slug
+                  onPicked: root.setCollection(modelData.slug)
+                }
+              }
+
+              Rectangle {
+                visible: root.collections.length > 0 && root.themes.length > 0
+                width: 1
+                height: Math.round(root.controlHeight * 0.55)
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.hairline
+              }
+
+              Repeater {
+                model: ThemeCatalog.HUES
+
+                Chip {
+                  required property string modelData
+
+                  height: root.controlHeight
+                  swatchColor: ThemeCatalog.HUE_SWATCHES[modelData] || ""
+                  label: modelData.charAt(0).toUpperCase() + modelData.slice(1)
+                  count: root.compact ? undefined : root.hueCounts[modelData]
+                  active: root.filters.hue === modelData
+                  onPicked: root.setHue(modelData)
+                }
               }
             }
           }
 
           // What the curators say about the one that is open.
           Text {
+            id: collectionDesc
             textFormat: Text.PlainText
-            anchors.left: collectionChips.right
-            anchors.leftMargin: Style.spacing.xxl
+            visible: text !== ""
+            width: Math.min(implicitWidth, Math.round(parent.width * 0.28))
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: Text.AlignRight
@@ -1244,6 +1443,8 @@ Item {
                 readonly property bool inUse: root.activeName === modelData.name
                 readonly property bool installed: root.isInstalled(modelData.name)
                 readonly property bool ownCopy: root.isOwnCopy(modelData.name)
+                readonly property bool outdated: root.outdatedSet[modelData.name] === true
+                readonly property bool fresh: !!modelData.addedAt && modelData.addedAt >= root.newCutoff
 
                 width: root.cellWidth
                 height: root.cellHeight
@@ -1280,7 +1481,7 @@ Item {
                         // A preview's file is named after its commit and
                         // never changes, so a decoded one is kept for the
                         // scroll back.
-                        sourceSize.width: root.cellWidth * 2
+                        sourceSize.width: Math.min(480, root.cellWidth * 2)
                         visible: status === Image.Ready
                       }
 
@@ -1297,8 +1498,14 @@ Item {
                         }
 
                         Badge {
-                          visible: ThemeCatalog.isNew(cell.modelData)
+                          visible: cell.fresh
                           label: ThemeCatalog.toggleLabel("onlyNew", root.tr) // i18n: ignore
+                        }
+
+                        Badge {
+                          visible: cell.modelData.hasVideo
+                          glyph: root.glyphVideo
+                          label: strings.t("video")
                         }
                       }
 
@@ -1306,11 +1513,12 @@ Item {
                         anchors.right: parent.right
                         anchors.top: parent.top
                         anchors.margins: Style.spacing.md
-                        visible: cell.inUse || cell.installed
-                        glyph: cell.inUse ? "" : root.glyphCheck
-                        label: cell.inUse ? strings.t("badgeInUse")
+                        visible: cell.outdated || cell.inUse || cell.installed
+                        glyph: cell.outdated ? "" : cell.inUse ? "" : root.glyphCheck
+                        label: cell.outdated ? strings.t("badgeUpdate")
+                          : cell.inUse ? strings.t("badgeInUse")
                           : cell.ownCopy ? strings.t("yourCopy") : strings.t("installed")
-                        filled: cell.inUse
+                        filled: cell.inUse || cell.outdated
                       }
                     }
 
@@ -1418,6 +1626,7 @@ Item {
 
           // ----------------------------------------------------- detail pane
           Flickable {
+            id: detailFlick
             anchors.right: parent.right
             anchors.top: parent.top
             // Level with the first row's previews, which sit a row gutter and a
@@ -1449,9 +1658,18 @@ Item {
                   source: root.current ? root.previewFor(root.current) : ""
                   fillMode: Image.PreserveAspectCrop
                   asynchronous: true
-                  cache: false
+                  cache: true
                   sourceSize.width: root.detailWidth * 2
                   visible: status === Image.Ready
+                }
+
+                MouseArea {
+                  anchors.fill: parent
+                  enabled: root.current !== null && root.previewFor(root.current) !== ""
+                  hoverEnabled: true
+                  cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                  onContainsMouseChanged: root.hoverTip(parent, strings.t("tipPreviewZoom"), containsMouse)
+                  onClicked: root.lightboxOpen = true
                 }
               }
 
@@ -1540,6 +1758,24 @@ Item {
                   opacity: 0.8
                   font.family: root.fontFamily
                   font.pixelSize: Style.font.body
+                }
+
+                Flow {
+                  width: parent.width
+                  spacing: Style.spacing.xs
+                  visible: root.current !== null && root.current.tags.length > 0
+
+                  Repeater {
+                    model: root.current ? root.current.tags : []
+
+                    Chip {
+                      required property string modelData
+
+                      height: Style.font.caption + Style.spacing.sm * 2 + Style.spacing.xs
+                      label: modelData
+                      onPicked: root.setSearch(modelData)
+                    }
+                  }
                 }
               }
 
@@ -1660,7 +1896,7 @@ Item {
 
                   MouseArea {
                     anchors.fill: parent
-                    enabled: root.currentState === "available" || root.currentState === "installed"
+                    enabled: !root.busyName && (root.currentState === "available" || root.currentState === "installed")
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: root.primaryAction()
                   }
@@ -1696,8 +1932,8 @@ Item {
                     id: removeButton
                     width: secondaryRow.buttonWidth
                     visible: root.currentState === "installed" && !root.isOwnCopy(root.current.name)
-                    label: strings.t("remove")
-                    onPicked: root.runOnCurrent("remove")
+                    label: root.confirmingRemove ? strings.t("removeConfirm") : strings.t("remove")
+                    onPicked: root.handleRemoveClick()
                   }
                 }
 
@@ -1733,10 +1969,9 @@ Item {
         }
       }
 
-      // What an install, an update or a refresh came to, laid over the foot of
-      // the grid for as long as it is worth reading.
+      // Persistent busy indicator or latest action/refresh status laid over the foot of the grid.
       Rectangle {
-        visible: root.statusMessage !== ""
+        visible: root.busyName !== "" || root.statusMessage !== ""
         anchors.bottom: parent.bottom
         anchors.bottomMargin: card.contentBottomInset + Style.spacing.md
         x: card.contentLeftInset + Math.round((root.gridWidth - width) / 2)
@@ -1753,7 +1988,7 @@ Item {
           anchors.centerIn: parent
           width: parent.width - Style.spacing.xxl * 2
           horizontalAlignment: Text.AlignHCenter
-          text: root.statusMessage
+          text: root.busyName !== "" ? strings.t("busyBanner").arg(root.busyTitle) : root.statusMessage
           color: root.accent
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
@@ -1793,6 +2028,7 @@ Item {
 
             Chip {
               required property string modelData
+              required property int index
 
               width: Math.max(implicitMenuWidth, sortChip.width - Style.spacing.sm * 2)
               readonly property real implicitMenuWidth: Style.space(150)
@@ -1800,7 +2036,7 @@ Item {
               outlined: false
               glyph: root.activeSort === modelData ? root.glyphCheck : ""
               label: ThemeCatalog.sortLabel(modelData, root.tr)
-              active: root.activeSort === modelData
+              active: root.activeSort === modelData || index === root.sortHighlightIndex
               onPicked: root.pickSort(modelData)
             }
           }
@@ -1828,6 +2064,18 @@ Item {
           font.pixelSize: Style.font.bodySmall
         }
       }
+      PreviewLightbox {
+        active: root.lightboxOpen && root.current !== null
+        imageSource: root.current ? root.previewFor(root.current) : ""
+        titleText: root.current ? root.current.title : ""
+        scrimColor: root.scrim
+        surfaceColor: root.background
+        textColor: root.foreground
+        borderColor: root.hairline
+        fontFamily: root.fontFamily
+        cornerRadius: root.cornerRadius
+        onClosed: root.lightboxOpen = false
+      }
     }
   }
 
@@ -1837,6 +2085,7 @@ Item {
     id: chip
 
     property string glyph: ""
+    property string swatchColor: ""
     property string label: ""
     property var count: undefined
     property bool active: false
@@ -1854,6 +2103,15 @@ Item {
       id: chipRow
       anchors.centerIn: parent
       spacing: Style.spacing.sm
+
+      Rectangle {
+        visible: chip.swatchColor !== ""
+        anchors.verticalCenter: parent.verticalCenter
+        width: Style.space(8)
+        height: Style.space(8)
+        radius: width / 2
+        color: chip.swatchColor || "transparent"
+      }
 
       Text {
         textFormat: Text.PlainText
