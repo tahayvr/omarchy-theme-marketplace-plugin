@@ -16,7 +16,6 @@ var TOGGLES = [
   { key: "dark" },
   { key: "light" },
   { key: "featured" },
-  { key: "onlyNew" },
   { key: "installed" },
   { key: "video" }
 ]
@@ -83,6 +82,8 @@ function activeCount(filters) {
   for (var i = 0; i < TOGGLES.length; i++) {
     if (filters[TOGGLES[i].key]) n++
   }
+  // No button turns these on, but a payload can.
+  if (filters.onlyNew) n++
   if (filters.hue) n++
   if (filters.collection) n++
   return n

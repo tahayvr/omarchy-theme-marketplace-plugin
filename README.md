@@ -4,7 +4,7 @@ Browse the community themes listed on [themes.omarchy.org](https://themes.omarch
 
 ![Theme Marketplace](preview.png)
 
-A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, licence and listing date. Filter by dark or light, featured, new, installed or video wallpapers; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or colour. A colour can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
+A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, licence and listing date. Filter by dark or light, featured, installed or video wallpapers; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or colour. A colour can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
 
 ## Install
 
@@ -42,7 +42,7 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 | Ctrl+S | Cycle the sort order |
 | Tab, Shift+Tab | Step through the collections |
 | Ctrl+L | Find themes coloured like the selected one |
-| Alt+1 to Alt+6 | Toggle Dark, Light, Featured, New, Installed, Video |
+| Alt+1 to Alt+5 | Toggle Dark, Light, Featured, Installed, Video |
 | Ctrl+B | Show everything by the selected theme's artist |
 | Ctrl+G | Jump to a random theme in the list |
 | Ctrl+R | Refresh the catalog |

@@ -1333,7 +1333,7 @@ Item {
             }
 
             Repeater {
-              model: ["featured", "onlyNew", "installed", "video"]
+              model: ["featured", "installed", "video"]
 
               Chip {
                 required property string modelData
