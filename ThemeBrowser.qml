@@ -41,11 +41,14 @@ Item {
   // the search here; the field follows.
   onFiltersChanged: if (searchInput.text !== (filters.search || "")) searchInput.text = filters.search || ""
   property string sort: "stars"
+  property bool userPickedSort: false
+  property var metricsMap: ({})
+  property bool hasMetrics: false
   // A colour search reads closest first until another order is picked; a new
   // colour puts it back.
   property bool byCloseness: true
   readonly property string activeSort: searchColor && byCloseness ? "closest" : sort
-  readonly property var sortChoices: (searchColor ? ["closest"] : []).concat(ThemeCatalog.SORTS)
+  readonly property var sortChoices: (searchColor ? ["closest"] : []).concat(ThemeCatalog.availableSorts(hasMetrics))
   property bool sortMenuOpen: false
   property int sortHighlightIndex: 0
   property bool lightboxOpen: false
@@ -323,13 +326,20 @@ Item {
     catalogProc.command = root.script("theme-catalog").concat(["--full"])
     if (force === true) catalogProc.command = catalogProc.command.concat(["--refresh"])
     catalogProc.running = true
+
+    if (!metricsProc.running) {
+      metricsProc.command = root.script("theme-catalog").concat(["--metrics"])
+      if (force === true) metricsProc.command = metricsProc.command.concat(["--refresh"])
+      metricsProc.running = true
+    }
   }
 
   function loadCatalog(raw) {
     var previous = root.generatedAt
 
     var doc = ThemeCatalog.readCatalog(raw)
-    root.themes = ThemeCatalog.parseCatalog(doc)
+    var parsed = ThemeCatalog.parseCatalog(doc)
+    root.themes = root.hasMetrics ? ThemeCatalog.applyMetrics(parsed, root.metricsMap) : parsed
     root.collections = ThemeCatalog.parseCollections(doc)
     root.generatedAt = ThemeCatalog.generatedAt(doc)
     root.loading = false
@@ -347,6 +357,19 @@ Item {
     root.rebuild()
     root.scrollToSelection()
     root.requestTiles()
+  }
+
+  function loadMetrics(raw) {
+    var parsed = ThemeCatalog.parseMetrics(raw)
+    root.metricsMap = parsed.themes
+    root.hasMetrics = parsed.hasData
+    if (parsed.hasData && !root.userPickedSort) {
+      root.sort = "trending"
+    }
+    if (root.themes.length > 0) {
+      root.themes = ThemeCatalog.applyMetrics(root.themes, root.metricsMap)
+      root.rebuild()
+    }
   }
 
   // theme-catalog serves the cached copy when it cannot reach the
@@ -591,6 +614,8 @@ Item {
       rows.push({ label: strings.t("detailMotion"), value: motion.join(" · ") })
 
     rows.push({ label: strings.t("detailLicence"), value: theme.license || strings.t("licenceNotStated") })
+    if (theme.installs > 0)
+      rows.push({ label: strings.t("detailInstalls"), value: I18n.formatNumber(theme.installs) })
     rows.push({ label: strings.t("detailListed"), value: root.listedDate(theme.addedAt) || "—" })
     return rows
   }
@@ -720,6 +745,7 @@ Item {
 
   function pickSort(key) {
     root.sortMenuOpen = false
+    root.userPickedSort = true
     if (key === "closest") {
       root.byCloseness = true
     } else {
@@ -871,6 +897,14 @@ Item {
         root.catalogWarning = String(text || "")
         if (root.statusMessage !== "" && root.fellBackToCache()) root.showStatus(root.cacheFallbackMessage)
       }
+    }
+  }
+
+  Process {
+    id: metricsProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.loadMetrics(text)
     }
   }
 
@@ -1943,6 +1977,18 @@ Item {
                   visible: root.current !== null && root.isOwnCopy(root.current.name)
                   wrapMode: Text.WordWrap
                   text: strings.t("ownCopyNote")
+                  color: root.foreground
+                  opacity: 0.6
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  visible: root.current !== null && root.current.archived === true
+                  wrapMode: Text.WordWrap
+                  text: strings.t("archivedNote")
                   color: root.foreground
                   opacity: 0.6
                   font.family: root.fontFamily

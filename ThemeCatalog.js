@@ -121,6 +121,10 @@ function parseCatalog(raw) {
       tags: tagsOf(t.tags),
       generation: String(t.generation || ""),
       stars: Number(t.stars || 0),
+      installs: 0,
+      weekInstalls: 0,
+      monthInstalls: 0,
+      archived: t.archived === true,
       addedAt: String(t.added_at || ""),
       commit: String(t.commit || ""),
       featured: t.featured === true,
@@ -382,16 +386,60 @@ function passes(theme, filters, installed, today, members) {
   return true
 }
 
+// Parse the optional install metrics JSON served by themes.omarchy.org/api/metrics.json.
+function parseMetrics(raw) {
+  var parsed = readCatalog(raw)
+  var rawThemes = parsed && typeof parsed.themes === "object" && parsed.themes ? parsed.themes : {}
+  var out = {}
+  var hasData = false
+  for (var slug in rawThemes) {
+    if (!Object.prototype.hasOwnProperty.call(rawThemes, slug)) continue
+    var m = rawThemes[slug]
+    if (!m || typeof m !== "object") continue
+    var total = Number(m.total || 0)
+    var week = Number(m.week || 0)
+    var month = Number(m.month || 0)
+    if (total > 0 || week > 0 || month > 0) hasData = true
+    out[slug] = { total: total, week: week, month: month }
+  }
+  return { themes: out, hasData: hasData }
+}
+
+// Overlay parsed install metrics onto a theme array without mutating inputs.
+function applyMetrics(themes, metricsMap) {
+  var map = metricsMap && typeof metricsMap === "object" ? metricsMap : {}
+  var out = []
+  for (var i = 0; i < themes.length; i++) {
+    var t = themes[i]
+    var m = map[t.name]
+    var copy = {}
+    for (var k in t) copy[k] = t[k]
+    copy.installs = m ? Number(m.total || 0) : 0
+    copy.weekInstalls = m ? Number(m.week || 0) : 0
+    copy.monthInstalls = m ? Number(m.month || 0) : 0
+    out.push(copy)
+  }
+  return out
+}
+
 // The orders the browser offers, in the order its sort control cycles them.
 var SORTS = ["stars", "newest", "name"]
+var METRIC_SORTS = ["trending", "installs"]
 
-function nextSort(sort) {
-  var i = SORTS.indexOf(sort)
-  return SORTS[(i + 1) % SORTS.length]
+function availableSorts(hasMetrics) {
+  return hasMetrics ? METRIC_SORTS.concat(SORTS) : SORTS.slice()
+}
+
+function nextSort(sort, list) {
+  var choices = Array.isArray(list) && list.length > 0 ? list : SORTS
+  var i = choices.indexOf(sort)
+  return choices[(i + 1) % choices.length]
 }
 
 function sortLabel(sort, tr) {
   var t = translator(tr)
+  if (sort === "trending") return t("sortTrending", "Trending")
+  if (sort === "installs") return t("sortInstalls", "Most installed")
   if (sort === "newest") return t("sortNewest", "Newest")
   if (sort === "name") return t("sortName", "A\u2013Z")
   if (sort === "closest") return t("sortClosest", "Closest colour")
@@ -406,6 +454,21 @@ function byTitle(a, b) {
 
 // Most starred unless another order is asked for; ties fall back to the title.
 function compareFor(sort) {
+  if (sort === "trending") {
+    return function(a, b) {
+      return ((b.weekInstalls || 0) - (a.weekInstalls || 0))
+        || ((b.monthInstalls || 0) - (a.monthInstalls || 0))
+        || (b.stars - a.stars)
+        || byTitle(a, b)
+    }
+  }
+  if (sort === "installs") {
+    return function(a, b) {
+      return ((b.installs || 0) - (a.installs || 0))
+        || (b.stars - a.stars)
+        || byTitle(a, b)
+    }
+  }
   if (sort === "newest") return function(a, b) { return a.addedAt < b.addedAt ? 1 : a.addedAt > b.addedAt ? -1 : byTitle(a, b) }
   if (sort === "name") return byTitle
   return function(a, b) { return (b.stars - a.stars) || byTitle(a, b) }
@@ -664,9 +727,13 @@ if (typeof module !== "undefined") {
     HUE_SWATCHES: HUE_SWATCHES,
     TOGGLES: TOGGLES,
     SORTS: SORTS,
+    METRIC_SORTS: METRIC_SORTS,
+    availableSorts: availableSorts,
     toggleLabel: toggleLabel,
     nextSort: nextSort,
     sortLabel: sortLabel,
+    parseMetrics: parseMetrics,
+    applyMetrics: applyMetrics,
     countWith: countWith,
     counts: counts,
     query: query,

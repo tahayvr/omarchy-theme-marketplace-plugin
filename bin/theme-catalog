@@ -13,12 +13,15 @@ set -euo pipefail
 
 # Where the registry publishes.
 CATALOG_ORIGIN="https://cdn.themes.omarchy.org"
+METRICS_ORIGIN="https://themes.omarchy.org/api/metrics.json"
 
 # The override exists for the tests, which serve a fixture catalog over file://.
 CATALOG_URL="${THEME_MARKETPLACE_CATALOG_URL:-$CATALOG_ORIGIN}"
 CATALOG_URL="${CATALOG_URL%/}"
+METRICS_URL="${THEME_MARKETPLACE_METRICS_URL:-$METRICS_ORIGIN}"
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/tahayvr.theme-marketplace"
 TTL=21600
+METRICS_TTL=300
 
 fail() {
   echo "theme-catalog: $*" >&2
@@ -27,11 +30,12 @@ fail() {
 
 usage() {
   cat <<USAGE
-Usage: theme-catalog [--refresh] [--full] [--entry <name> [--live|--fresh]] [--previews]
+Usage: theme-catalog [--refresh] [--full] [--metrics] [--entry <name> [--live|--fresh]] [--previews]
 
   (no flags)      Print the minimal catalog: one row per theme with the fields
                   browsing needs.
   --full          Print the full catalog, including palettes and warnings.
+  --metrics       Print cached install metrics JSON, failing open to {}.
   --entry <name>  Print one full catalog entry, or nothing when the name is
                   not listed.
   --live          With --entry: ask the registry for that theme directly,
@@ -49,6 +53,7 @@ USAGE
 
 stale() {
   local file="$1"
+  local ttl="${2:-$TTL}"
   local mtime
   local age
 
@@ -57,7 +62,7 @@ stale() {
     mtime=$(stat -f '%m' "$file" 2>/dev/null) || return 0
   fi
   age=$(($(date +%s) - mtime))
-  (( age >= TTL ))
+  (( age >= ttl ))
 }
 
 # Remove cached previews whose <slug>/<commit> is no longer present in the refreshed catalog.
@@ -142,6 +147,54 @@ catalog_file() {
     fetch_catalog "$name"
   fi
   printf '%s' "$CACHE_DIR/$name"
+}
+
+fetch_metrics() {
+  local file="$CACHE_DIR/metrics.json"
+  local etag_file="$CACHE_DIR/.metrics.json.etag"
+  local tmp etag_tmp code
+
+  mkdir -p "$CACHE_DIR"
+  tmp=$(mktemp "$CACHE_DIR/.metrics.XXXXXX") || return 0
+  etag_tmp=$(mktemp "$CACHE_DIR/.metrics.etag.XXXXXX") || { rm -f "$tmp"; return 0; }
+
+  if [[ $METRICS_URL == http://* || $METRICS_URL == https://* ]]; then
+    local etag_args=(--etag-save "$etag_tmp")
+    [[ -s $etag_file && -f $file ]] && etag_args+=(--etag-compare "$etag_file")
+    if code=$(curl --silent --compressed --location --max-redirs 3 --proto-redir =https --max-time 10 \
+      "${etag_args[@]}" --output "$tmp" --write-out '%{http_code}' "$METRICS_URL" 2>/dev/null); then
+      if [[ $code == "304" && -f $file ]]; then
+        touch "$file"
+        rm -f "$tmp" "$etag_tmp"
+        return 0
+      fi
+      if [[ $code == "200" ]] && jq -e '.themes | objects' "$tmp" >/dev/null 2>&1; then
+        mv -f "$tmp" "$file"
+        [[ -s $etag_tmp ]] && mv -f "$etag_tmp" "$etag_file" || rm -f "$etag_tmp"
+        return 0
+      fi
+    fi
+  elif curl --silent --compressed --location --fail --max-redirs 3 --max-time 10 --output "$tmp" "$METRICS_URL" 2>/dev/null &&
+    jq -e '.themes | objects' "$tmp" >/dev/null 2>&1; then
+    mv -f "$tmp" "$file"
+    rm -f "$etag_tmp"
+    return 0
+  fi
+
+  rm -f "$tmp" "$etag_tmp"
+  return 0
+}
+
+print_metrics() {
+  local file="$CACHE_DIR/metrics.json"
+  if (( REFRESH )) || stale "$file" "$METRICS_TTL"; then
+    fetch_metrics
+  fi
+  if [[ -f $file ]]; then
+    cat "$file"
+  else
+    printf '{}\n'
+  fi
 }
 
 # Previews are immutable per commit, so a cached one is never re-fetched. Which
@@ -276,6 +329,10 @@ while (( $# > 0 )); do
     MODE="full"
     shift
     ;;
+  --metrics)
+    MODE="metrics"
+    shift
+    ;;
   --entry)
     (( $# >= 2 )) || fail "--entry requires a theme name"
     MODE="entry"
@@ -334,6 +391,9 @@ full)
     (catalog_file catalog.min.json >/dev/null) || true
   fi
   cat "$(catalog_file catalog.json)"
+  ;;
+metrics)
+  print_metrics
   ;;
 entry)
   if (( LIVE || FRESH )) && live_entry; then

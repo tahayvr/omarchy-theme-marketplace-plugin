@@ -312,4 +312,42 @@ for (const rel of qmlFiles) {
 }
 assertDeepEqual(missingKeys, [], 'every strings.t/tn key used in QML exists in i18n/en.json')
 
+// Install metrics, Trending/Most installed sorts, and archived repo flag.
+const archivedCatalog = Catalog.parseCatalog(JSON.stringify({
+  themes: [
+    { slug: 'one', name: 'One', stars: 10, archived: true },
+    { slug: 'two', name: 'Two', stars: 50 },
+    { slug: 'three', name: 'Three', stars: 20 }
+  ]
+}))
+assertEqual(archivedCatalog[0].archived, true, 'parseCatalog preserves archived: true')
+assertEqual(archivedCatalog[1].archived, false, 'parseCatalog defaults archived to false')
+assertEqual(archivedCatalog[0].installs, 0, 'parseCatalog initializes installs to 0')
+
+assertDeepEqual(Catalog.availableSorts(false), ['stars', 'newest', 'name'], 'availableSorts hides metric sorts without data')
+assertDeepEqual(Catalog.availableSorts(true), ['trending', 'installs', 'stars', 'newest', 'name'], 'availableSorts exposes metric sorts with data')
+assertEqual(Catalog.sortLabel('trending'), 'Trending', 'sortLabel names trending')
+assertEqual(Catalog.sortLabel('installs'), 'Most installed', 'sortLabel names installs')
+assertEqual(Catalog.nextSort('trending', Catalog.availableSorts(true)), 'installs', 'nextSort cycles metric sorts when provided')
+
+const emptyMetrics = Catalog.parseMetrics('{}')
+assertEqual(emptyMetrics.hasData, false, 'parseMetrics reports no data for empty object')
+const badMetrics = Catalog.parseMetrics('not json')
+assertEqual(badMetrics.hasData, false, 'parseMetrics fails open on invalid JSON')
+
+const parsedMetrics = Catalog.parseMetrics(JSON.stringify({
+  generated_at: '2026-12-22T18:00:00Z',
+  themes: {
+    one: { total: 5, week: 5, month: 5 },
+    two: { total: 100, week: 1, month: 10 },
+    three: { total: 20, week: 2, month: 15 }
+  }
+}))
+assertEqual(parsedMetrics.hasData, true, 'parseMetrics detects positive install counts')
+const withMetrics = Catalog.applyMetrics(archivedCatalog, parsedMetrics.themes)
+assertEqual(archivedCatalog[0].installs, 0, 'applyMetrics does not mutate original theme entries')
+assertEqual(withMetrics[0].installs, 5, 'applyMetrics sets installs')
+assertEqual(names(Catalog.query(withMetrics, empty, [], today, 'trending', [], []).themes), 'one three two', 'query() sorts by trending (week -> month -> stars)')
+assertEqual(names(Catalog.query(withMetrics, empty, [], today, 'installs', [], []).themes), 'two three one', 'query() sorts by installs (total -> stars)')
+
 console.log(`ok - ${passed} catalog assertions`)
