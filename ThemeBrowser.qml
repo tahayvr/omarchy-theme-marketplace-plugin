@@ -6,6 +6,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "ThemeCatalog.js" as ThemeCatalog
+import "Library.js" as Library
 import "components"
 
 // A wall of theme previews with the selected one written out beside it. The
@@ -33,6 +34,191 @@ Item {
 
   function script(name) {
     return ["bash", root.binDir + "/" + name]
+  }
+
+  // Bookmarked themes, followed artists and what the release alerts have seen.
+  // Not named after this plugin, so a first-class marketplace can read it too.
+  readonly property string libraryPath: Quickshell.env("HOME") + "/.config/theme-marketplace/theme-marketplace.json"
+  property var library: Library.read("")
+  property bool libraryDamaged: false
+
+  FileView {
+    id: libraryFile
+    path: root.libraryPath
+    blockLoading: true
+    atomicWrites: true
+    printErrors: false
+    onSaveFailed: root.showStatus(strings.t("libraryError"))
+  }
+
+  // Where a library that could not be read is put before a new one is saved.
+  FileView {
+    id: damagedFile
+    path: root.libraryPath + ".damaged"
+    preload: false
+    blockWrites: true
+    printErrors: false
+  }
+
+  Component.onCompleted: {
+    var text = libraryFile.text()
+    if (Library.damaged(text)) {
+      damagedFile.setText(text)
+      root.libraryDamaged = true
+    }
+    root.library = Library.read(text)
+  }
+
+  function saveLibrary(next) {
+    root.library = next
+    libraryFile.setText(JSON.stringify(next) + "\n")
+  }
+
+  function isBookmarked(theme) {
+    return !!theme && root.library.bookmarks.indexOf(theme.name) !== -1
+  }
+
+  function isFollowed(theme) {
+    return !!theme && root.library.following.indexOf(Library.login(theme.artist)) !== -1
+  }
+
+  function toggleBookmark() {
+    root.settle()
+    var key = root.current ? Library.slug(root.current.name) : ""
+    if (!key) return
+    root.keepLibrary(Object.assign({}, root.library, { bookmarks: Library.toggle(root.library.bookmarks, key) }))
+  }
+
+  function toggleFollow() {
+    root.settle()
+    var key = root.current ? Library.login(root.current.artist) : ""
+    if (!key) return
+    var next = Object.assign({}, root.library, { following: Library.toggle(root.library.following, key) })
+    if (!next.following.length) next.alerts = false
+    Library.startBaseline(next, key)
+    root.keepLibrary(next)
+    if (next.pending.length) Qt.callLater(root.requestBaseline)
+  }
+
+  // A theme taken out of the list it is showing in leaves the selection where
+  // it was, on the next one, rather than back at the top.
+  function keepLibrary(next) {
+    var name = root.current.name
+    var index = root.selectedIndex
+    var scrolled = grid.contentY
+    root.saveLibrary(next)
+    Library.mark(root.themes, next)
+    root.rebuild()
+    if (root.filtered.length > 0 && root.current.name !== name) {
+      root.selectedIndex = Math.min(index, root.filtered.length - 1)
+      grid.forceLayout()
+      grid.contentY = Math.max(0, Math.min(scrolled, grid.contentHeight - grid.height))
+      root.scrollToSelection()
+    }
+  }
+
+  function toggleAlerts() {
+    if (!root.library.alerts && !root.library.following.length) {
+      root.showStatus(strings.t("followFirst"))
+      return
+    }
+    var next = Object.assign({}, root.library, { alerts: !root.library.alerts })
+    Library.startBaseline(next)
+    root.saveLibrary(next)
+    root.showStatus(strings.t(next.alerts ? "alertsEnabled" : "alertsDisabled"))
+  }
+
+  // What an artist had already listed when they were followed is not news. Only
+  // a live catalog can say what that is, so until one arrives they wait.
+  function requestBaseline() {
+    if (!root.library.pending.length || baselineProc.running) return
+    baselineProc.artists = root.library.pending.slice()
+    baselineProc.running = true
+  }
+
+  Process {
+    id: baselineProc
+    property var artists: []
+    command: root.script("theme-catalog").concat(["--fresh"])
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var next = Library.finishBaseline(root.library, baselineProc.artists, ThemeCatalog.readCatalog(text))
+        if (!next) return
+        root.saveLibrary(next)
+        if (next.pending.length) Qt.callLater(root.requestBaseline)
+      }
+    }
+  }
+
+  function checkReleases(doc) {
+    if (notifyProc.running) return
+    var result = Library.releases(root.library, doc)
+    if (!result) return
+    if (!result.items.length) {
+      root.saveLibrary(Library.afterDelivery(root.library, result, true))
+      return
+    }
+    var first = result.items[0]
+    var body = result.items.length === 1
+      ? strings.t("newRelease").arg(first.artist).arg(first.name)
+      : strings.tn("newReleases", result.items.length).arg(I18n.formatNumber(result.items.length))
+    notifyProc.batch = result
+    // A click opens the marketplace on the artists followed.
+    notifyProc.command = [root.omarchyPath + "/bin/omarchy-notification-send", "-g", root.glyphFollowing,
+      strings.t("title"), body, "--exec", root.omarchyPath + "/bin/omarchy-shell",
+      "shell", "summon", root.pluginId, '{"following":true}']
+    notifyProc.running = true
+    // Read the catalog again when the browser is next opened.
+    root.catalogReadAt = 0
+  }
+
+  Process {
+    id: notifyProc
+    property var batch: null
+    onExited: function(code, status) {
+      var next = Library.afterDelivery(root.library, batch, code === 0 && status === 0)
+      batch = null
+      if (next) root.saveLibrary(next)
+    }
+  }
+
+  // Looks every hour whether six have passed, by the clock: a timer of six
+  // hours would stand still while the machine sleeps. A check that could not
+  // reach the registry is tried again at the next look.
+  property double releasesCheckedAt: 0
+  readonly property int releaseCheckMs: 6 * 60 * 60 * 1000
+
+  Timer {
+    interval: 60 * 60 * 1000
+    running: root.library.alerts && root.library.following.length > 0
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: {
+      root.requestBaseline()
+      if (root.library.pending.length === root.library.following.length) return
+      if (releaseProc.running || catalogProc.running) return
+      if (Math.abs(Date.now() - root.releasesCheckedAt) < root.releaseCheckMs - 60000) return
+      root.releasesCheckedAt = Date.now()
+      releaseProc.running = true
+    }
+  }
+
+  Process {
+    id: releaseProc
+    // Asks the registry even when the cache is not six hours old yet, or every
+    // other check would read the copy the last one left. An unchanged catalog
+    // costs one small request, and a changed one is there for the next opening.
+    command: root.script("theme-catalog").concat(["--full", "--refresh"])
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.checkReleases(ThemeCatalog.readCatalog(text))
+    }
+    // It only has something to say when the registry could not be reached.
+    stderr: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: if (String(text || "").trim() !== "") root.releasesCheckedAt = 0
+    }
   }
 
   property bool opened: false
@@ -101,11 +287,8 @@ Item {
   property real sortMenuY: 0
   onSearchColorChanged: byCloseness = true
   property int selectedIndex: 0
-  // A still pointer gets hover events whenever tiles move under it, and each
-  // would steal the selection from the arrow keys. Only real movement claims
-  // it; -1 means the next event only records where the pointer is.
-  property real lastPointerX: -1
-  property real lastPointerY: -1
+  // Only a click or a key moves it: the pointer crosses other tiles on its way
+  // to the pane.
   property bool loading: false
   property string loadError: ""
 
@@ -198,7 +381,7 @@ Item {
   property string fontFamily: Style.font.menuFamily
 
   // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video,
-  // download, bell, moon, sun, sort.
+  // download, bell, moon, sun, sort, bookmark (filled and outlined), person.
   readonly property string glyphShuffle: "\uf074"
   readonly property string glyphSearch: ""
   readonly property string glyphRefresh: ""
@@ -211,6 +394,9 @@ Item {
   readonly property string glyphDark: "\uf186"
   readonly property string glyphLight: "\uf185"
   readonly property string glyphSort: "\uf160"
+  readonly property string glyphBookmark: "\uf02e"
+  readonly property string glyphBookmarkOff: "\uf097"
+  readonly property string glyphFollowing: "\uf007"
 
   property int contentMargin: Style.spacing.panelPadding
   property int contentSpacing: Style.spacing.xxl
@@ -274,13 +460,6 @@ Item {
     return "available"
   }
 
-  function pointerMovedTo(x, y) {
-    var moved = root.lastPointerX >= 0 && (x !== root.lastPointerX || y !== root.lastPointerY)
-    root.lastPointerX = x
-    root.lastPointerY = y
-    return moved
-  }
-
   function open(payloadJson) {
     var payload = {}
     try {
@@ -297,8 +476,6 @@ Item {
     root.lightboxOpen = false
     root.confirmingRemove = false
     root.tipText = ""
-    root.lastPointerX = -1
-    root.lastPointerY = -1
     root.loadError = ""
     root.newCutoff = ThemeCatalog.newCutoff()
     // Put what is already loaded in this opening's order first, so it starts at
@@ -308,6 +485,10 @@ Item {
       root.selectedIndex = 0
     }
     root.refresh(payload.refresh === true)
+    if (root.libraryDamaged) {
+      root.libraryDamaged = false
+      root.showStatus(strings.t("libraryDamaged").arg("~/.config/theme-marketplace/theme-marketplace.json.damaged"))
+    }
     Qt.callLater(function() { searchInput.forceActiveFocus() })
   }
 
@@ -332,6 +513,7 @@ Item {
     localProc.running = true
 
     if (force === true) {
+      root.requestBaseline()
       root.refreshing = true
       root.catalogWarning = ""
       root.statusMessage = strings.t("refreshing")
@@ -367,6 +549,7 @@ Item {
     var doc = ThemeCatalog.readCatalog(raw)
     var parsed = ThemeCatalog.parseCatalog(doc)
     root.themes = root.hasMetrics ? ThemeCatalog.applyMetrics(parsed, root.metricsMap) : parsed
+    Library.mark(root.themes, root.library)
     root.collections = ThemeCatalog.parseCollections(doc)
     root.generatedAt = ThemeCatalog.generatedAt(doc)
     root.loading = false
@@ -379,6 +562,7 @@ Item {
       return
     }
 
+    root.checkReleases(doc)
     root.loadError = ""
     root.reportRefresh(previous)
     root.rebuild()
@@ -479,6 +663,12 @@ Item {
     rebuildTimer.restart()
   }
 
+  function sameThemes(a, b) {
+    if (a.length !== b.length) return false
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+    return true
+  }
+
   function rebuild() {
     searchTimer.stop()
     rebuildTimer.stop()
@@ -486,7 +676,8 @@ Item {
     var previous = root.current ? root.current.name : ""
     var before = root.selectedIndex
     var res = ThemeCatalog.query(root.themes, root.filters, root.localNames, undefined, root.activeSort, root.collections, root.outdatedNames)
-    root.filtered = res.themes
+    // A new list puts the grid back at its top, so the same one is left alone.
+    if (!root.sameThemes(root.filtered, res.themes)) root.filtered = res.themes
     root.collectionCounts = res.counts.collections
     root.counts = res.counts
 
@@ -810,8 +1001,6 @@ Item {
     if (root.filtered.length === 0) return
     root.selectedIndex = ThemeCatalog.movedIndex(root.selectedIndex, root.filtered.length, delta, wrap)
     grid.positionViewAtIndex(root.selectedIndex, GridView.Contain)
-    root.lastPointerX = -1
-    root.lastPointerY = -1
   }
 
   function visibleRows() {
@@ -1120,6 +1309,12 @@ Item {
             if (root.current) root.searchByColor(root.current.accent)
           } else if (event.key === Qt.Key_B && (event.modifiers & Qt.ControlModifier)) {
             root.searchByArtist()
+          } else if (event.key === Qt.Key_D && (event.modifiers & Qt.ControlModifier)) {
+            if (!event.isAutoRepeat) root.toggleBookmark()
+          } else if (event.key === Qt.Key_F && (event.modifiers & Qt.ControlModifier)) {
+            if (!event.isAutoRepeat) root.toggleFollow()
+          } else if (event.key === Qt.Key_N && (event.modifiers & Qt.ControlModifier)) {
+            if (!event.isAutoRepeat) root.toggleAlerts()
           } else if (event.key === Qt.Key_G && (event.modifiers & Qt.ControlModifier)) {
             root.surprise()
           } else if (Util.editsFilter(event, root.filters.search)) {
@@ -1348,16 +1543,21 @@ Item {
             }
 
             Repeater {
-              model: ["featured", "installed", "video"]
+              model: ["featured", "installed", "video", "bookmarks", "following"]
 
               Chip {
                 required property string modelData
 
+                // These are named on hover.
+                readonly property string iconTip: modelData === "video" ? strings.t("tipVideo")
+                  : modelData === "bookmarks" ? strings.t("tipBookmarks")
+                  : modelData === "following" ? strings.t("tipFollowing") : ""
+
                 height: root.controlHeight
-                glyph: modelData === "featured" ? root.glyphStar : modelData === "video" ? root.glyphVideo : ""
-                label: modelData === "video" ? "" : ThemeCatalog.toggleLabel(modelData, root.tr)
-                tip: modelData === "video" ? strings.t("tipVideo").arg(root.toggleKeys(modelData))
-                  : root.toggleKeys(modelData)
+                glyph: ({ featured: root.glyphStar, video: root.glyphVideo,
+                  bookmarks: root.glyphBookmark, following: root.glyphFollowing })[modelData] || ""
+                label: iconTip ? "" : ThemeCatalog.toggleLabel(modelData, root.tr)
+                tip: iconTip ? iconTip.arg(root.toggleKeys(modelData)) : root.toggleKeys(modelData)
                 count: root.compact ? undefined : root.counts[modelData]
                 active: root.filters[modelData] === true
                 onPicked: root.applyToggle(modelData)
@@ -1420,7 +1620,7 @@ Item {
           id: collectionBar
           width: parent.width
           height: root.controlHeight
-          visible: root.collections.length > 0 || root.updatesView
+          visible: root.collections.length > 0 || root.updatesView || alertsChip.wanted
 
           // The updates view puts what can be done there in this row instead.
           Row {
@@ -1453,12 +1653,27 @@ Item {
             }
           }
 
+          // Release alerts belong to the artists followed, so the switch is
+          // there while they are what is showing.
+          Chip {
+            id: alertsChip
+            readonly property bool wanted: root.filters.following === true && root.library.following.length > 0
+            visible: wanted
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            height: root.controlHeight
+            label: active ? strings.t("alertsOn") : strings.t("alertsOff")
+            tip: active ? strings.t("tipAlertsOff") : strings.t("tipAlertsOn")
+            active: root.library.alerts
+            onPicked: root.toggleAlerts()
+          }
+
           Flickable {
             id: collectionFlick
             visible: !root.updatesView
             anchors.left: parent.left
-            anchors.right: collectionDesc.visible ? collectionDesc.left : parent.right
-            anchors.rightMargin: collectionDesc.visible ? Style.spacing.xxl : 0
+            anchors.right: collectionDesc.visible ? collectionDesc.left : alertsChip.visible ? alertsChip.left : parent.right
+            anchors.rightMargin: collectionDesc.visible || alertsChip.visible ? Style.spacing.xxl : 0
             anchors.verticalCenter: parent.verticalCenter
             height: root.controlHeight
             contentWidth: collectionChips.width
@@ -1517,9 +1732,11 @@ Item {
             textFormat: Text.PlainText
             // The chips come first; the words take what room is left, if any.
             readonly property real room: parent.width - collectionChips.width - Style.spacing.xxl
+              - (alertsChip.visible ? alertsChip.width + Style.spacing.xxl : 0)
             visible: text !== "" && room >= Style.space(140)
             width: Math.min(implicitWidth, Math.round(parent.width * 0.28), Math.max(0, room))
-            anchors.right: parent.right
+            anchors.right: alertsChip.visible ? alertsChip.left : parent.right
+            anchors.rightMargin: alertsChip.visible ? Style.spacing.xxl : 0
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: Text.AlignRight
             text: root.currentCollection ? root.currentCollection.description : ""
@@ -1653,17 +1870,34 @@ Item {
                         anchors.right: parent.right
                         anchors.top: parent.top
 
-                        Text {
-                          textFormat: Text.PlainText
+                        Row {
                           width: parent.width
-                          height: root.tileTitleHeight
-                          verticalAlignment: Text.AlignVCenter
-                          text: cell.modelData.title
-                          color: root.foreground
-                          font.family: root.fontFamily
-                          font.pixelSize: Style.font.body
-                          font.bold: true
-                          elide: Text.ElideRight
+                          spacing: Style.spacing.sm
+
+                          Text {
+                            id: tileBookmark
+                            textFormat: Text.PlainText
+                            visible: root.isBookmarked(cell.modelData)
+                            height: root.tileTitleHeight
+                            verticalAlignment: Text.AlignVCenter
+                            text: root.glyphBookmark
+                            color: root.accent
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.bodySmall
+                          }
+
+                          Text {
+                            textFormat: Text.PlainText
+                            width: parent.width - (tileBookmark.visible ? tileBookmark.width + parent.spacing : 0)
+                            height: root.tileTitleHeight
+                            verticalAlignment: Text.AlignVCenter
+                            text: cell.modelData.title
+                            color: root.foreground
+                            font.family: root.fontFamily
+                            font.pixelSize: Style.font.body
+                            font.bold: true
+                            elide: Text.ElideRight
+                          }
                         }
 
                         Text {
@@ -1685,12 +1919,7 @@ Item {
 
                 MouseArea {
                   anchors.fill: parent
-                  hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onPositionChanged: function(mouse) {
-                    var global = mapToGlobal(mouse.x, mouse.y)
-                    if (root.pointerMovedTo(global.x, global.y)) root.selectedIndex = cell.index
-                  }
                   // A click chooses; the pane says what Enter or a second
                   // click will do before it happens.
                   onClicked: root.selectedIndex = cell.index
@@ -1715,6 +1944,8 @@ Item {
                 text: root.loading ? strings.t("loading")
                   : root.loadError ? root.loadError
                   : root.updatesView && root.outdatedNames.length === 0 ? strings.t("noUpdates")
+                  : root.filters.bookmarks && !root.library.bookmarks.length ? strings.t("noBookmarks")
+                  : root.filters.following && !root.library.following.length ? strings.t("noFollowing")
                   : strings.t("noMatches")
                 color: root.foreground
                 opacity: 0.8
@@ -1728,7 +1959,9 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 visible: !root.loading && !root.loadError
                   && !(root.updatesView && root.outdatedNames.length === 0)
-                text: strings.t("emptyHint")
+                text: root.filters.bookmarks && !root.library.bookmarks.length ? strings.t("noBookmarksHint")
+                  : root.filters.following && !root.library.following.length ? strings.t("noFollowingHint")
+                  : strings.t("emptyHint")
                 color: root.foreground
                 opacity: 0.55
                 font.family: root.fontFamily
@@ -1806,9 +2039,35 @@ Item {
                   height: detailTitle.implicitHeight
 
                   Text {
+                    id: bookmarkToggle
+                    textFormat: Text.PlainText
+                    readonly property bool on: root.isBookmarked(root.current)
+                    visible: !!root.current && Library.slug(root.current.name) !== ""
+                    anchors.left: parent.left
+                    anchors.verticalCenter: detailTitle.verticalCenter
+                    text: on ? root.glyphBookmark : root.glyphBookmarkOff
+                    color: on || bookmarkMouse.containsMouse ? root.accent : root.foreground
+                    opacity: on || bookmarkMouse.containsMouse ? 1 : 0.6
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.heading
+
+                    MouseArea {
+                      id: bookmarkMouse
+                      anchors.fill: parent
+                      anchors.margins: -Style.spacing.sm
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onContainsMouseChanged: root.hoverTip(parent,
+                        bookmarkToggle.on ? strings.t("tipUnbookmark") : strings.t("tipBookmark"), containsMouse)
+                      onClicked: root.toggleBookmark()
+                    }
+                  }
+
+                  Text {
                     id: detailTitle
                     textFormat: Text.PlainText
-                    anchors.left: parent.left
+                    anchors.left: bookmarkToggle.visible ? bookmarkToggle.right : parent.left
+                    anchors.leftMargin: bookmarkToggle.visible ? Style.spacing.lg : 0
                     anchors.right: starRow.left
                     anchors.rightMargin: Style.spacing.lg
                     text: root.current ? root.current.title : ""
@@ -1838,26 +2097,46 @@ Item {
                   }
                 }
 
-                // A click shows everything else this artist has listed.
-                Text {
-                  textFormat: Text.PlainText
-                  width: Math.min(implicitWidth, parent.width)
-                  visible: text !== ""
-                  text: root.current && root.current.artist ? strings.t("byArtist").arg(root.current.artist) : ""
-                  color: artistMouse.containsMouse ? root.accent : root.foreground
-                  opacity: artistMouse.containsMouse ? 1 : 0.6
-                  font.family: root.fontFamily
-                  font.pixelSize: Style.font.body
-                  font.underline: artistMouse.containsMouse
-                  elide: Text.ElideRight
+                Row {
+                  id: artistRow
+                  width: parent.width
+                  visible: artistName.text !== ""
+                  spacing: Style.spacing.lg
 
-                  MouseArea {
-                    id: artistMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onContainsMouseChanged: root.hoverTip(parent, strings.t("tipArtist"), containsMouse)
-                    onClicked: root.searchByArtist()
+                  // A click shows everything else this artist has listed.
+                  Text {
+                    id: artistName
+                    textFormat: Text.PlainText
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, artistRow.width
+                      - (followChip.visible ? followChip.width + artistRow.spacing : 0))
+                    text: root.current && root.current.artist ? strings.t("byArtist").arg(root.current.artist) : ""
+                    color: artistMouse.containsMouse ? root.accent : root.foreground
+                    opacity: artistMouse.containsMouse ? 1 : 0.6
+                    font.family: root.fontFamily
+                    font.pixelSize: Style.font.body
+                    font.underline: artistMouse.containsMouse
+                    elide: Text.ElideRight
+
+                    MouseArea {
+                      id: artistMouse
+                      anchors.fill: parent
+                      hoverEnabled: true
+                      cursorShape: Qt.PointingHandCursor
+                      onContainsMouseChanged: root.hoverTip(parent, strings.t("tipArtist"), containsMouse)
+                      onClicked: root.searchByArtist()
+                    }
+                  }
+
+                  Chip {
+                    id: followChip
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: !!root.current && Library.login(root.current.artist) !== ""
+                    height: Style.font.bodySmall + Style.spacing.sm * 2 + Style.spacing.xs
+                    active: root.isFollowed(root.current)
+                    label: active ? strings.t("following") : strings.t("follow")
+                    tip: active ? strings.t("tipUnfollow") : strings.t("tipFollow")
+                    onPicked: root.toggleFollow()
                   }
                 }
 

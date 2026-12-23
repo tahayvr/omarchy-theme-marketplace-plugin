@@ -4,7 +4,7 @@ Browse the community themes listed on [themes.omarchy.org](https://themes.omarch
 
 ![Theme Marketplace](preview.png)
 
-A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, license and listing date. Filter by dark or light, featured, installed or video wallpapers; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or color. A color can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
+A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, license and listing date. Filter by dark or light, featured, installed, video wallpapers, your bookmarks or the artists you follow; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or color. A color can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
 
 ## Install
 
@@ -30,23 +30,34 @@ For example, in `~/.config/hypr/bindings.lua` (pick a key that is free on your s
 o.bind("SUPER + ALT + T", "Theme marketplace", "omarchy-shell shell toggle tahayvr.theme-marketplace '{}'")
 ```
 
-The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"search":"#ff8800"}`, `{"collection":"winter"}`, `{"onlyNew":true}`, `{"installed":true}`, `{"video":true}`, and `{"refresh":true}` to re-download the catalog first.
+The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"search":"#ff8800"}`, `{"collection":"winter"}`, `{"onlyNew":true}`, `{"installed":true}`, `{"video":true}`, `{"bookmarks":true}`, `{"following":true}`, and `{"refresh":true}` to re-download the catalog first.
 
 | Keys | Action |
 | --- | --- |
 | Type | Search |
-| Arrow keys, Page Up/Down, Home/End | Move |
+| Arrow keys, Page Up/Down, Home/End (or a click) | Select a theme |
 | Enter (or double-click) | Install the theme, or switch to it if it is installed |
 | Ctrl+O | Open the theme's page on themes.omarchy.org |
 | Ctrl+P | Update the theme to its newest validated commit (when the Update button shows) |
 | Ctrl+S | Cycle the sort order |
 | Tab, Shift+Tab | Step through the collections |
 | Ctrl+L | Find themes colored like the selected one |
-| Alt+1 to Alt+5 | Toggle Dark, Light, Featured, Installed, Video |
+| Alt+1 to Alt+7 | Toggle Dark, Light, Featured, Installed, Video, Bookmarks, Following |
+| Ctrl+D | Bookmark the selected theme, or remove its bookmark |
+| Ctrl+F | Follow or unfollow its artist |
+| Ctrl+N | Turn release alerts on or off |
 | Ctrl+B | Show everything by the selected theme's artist |
 | Ctrl+G | Jump to a random theme in the list |
 | Ctrl+R | Refresh the catalog |
 | Esc | Clear the search, then the filters, then close |
+
+## Bookmarks and following
+
+The bookmark beside a theme's name saves it for later without installing it. **Follow** beside an artist's name keeps track of everything they publish. The bookmark and person icons in the toolbar show just those themes, and work together with the search, the collections and the other filters.
+
+**Release alerts** are off until you turn them on, from the Following view or with Ctrl+N. While they are on, the plugin checks the catalog when the shell starts and every six hours after, even with the marketplace closed, and sends one Omarchy notification when artists you follow have published new themes; click it to see them. Themes an artist had already listed when you followed them, and updates to a theme, are not announced. When the registry cannot be reached the check is tried again within the hour. Unfollowing the last artist turns alerts off.
+
+Your bookmarks, follows, alert setting and the releases already announced are kept in `~/.config/theme-marketplace/theme-marketplace.json`. Nothing in it is sent anywhere. If the file is ever damaged, it is kept beside it as `theme-marketplace.json.damaged` before a new one is started.
 
 ## How themes are installed
 
@@ -81,6 +92,7 @@ Everything runs as you, from the plugin's `bin/` folder or Omarchy's own command
 | `bin/theme-pinned` | Lists the themes installed from the marketplace |
 | `omarchy-theme-set`, `omarchy-theme-remove` | Switch to and remove a theme |
 | `omarchy-launch-browser` | Open a theme's page |
+| `omarchy-notification-send` | Announces new themes from artists you follow, when alerts are on |
 
 Fetching a theme's own catalog entry at install time (`/v1/themes/<name>.json`) is how the marketplace counts installs; the request carries nothing about your machine.
 
@@ -90,12 +102,17 @@ Fetching a theme's own catalog entry at install time (`/v1/themes/<name>.json`) 
 omarchy plugin remove tahayvr.theme-marketplace
 ```
 
-Themes you installed stay in `~/.config/omarchy/themes/` and keep working; remove them with `omarchy theme remove <name>`. The catalog cache is in `~/.cache/tahayvr.theme-marketplace/`.
+Themes you installed stay in `~/.config/omarchy/themes/` and keep working; remove them with `omarchy theme remove <name>`. The catalog cache is in `~/.cache/tahayvr.theme-marketplace/`. Your bookmarks and follows also stay, so they are there if you install the plugin again; to remove them:
+
+```bash
+rm ~/.config/theme-marketplace/theme-marketplace.json
+```
 
 ## Development
 
 ```bash
 node tests/catalog.test.js
+node tests/library.test.js
 bash tests/marketplace-test.sh
 omarchy plugin validate .
 ```

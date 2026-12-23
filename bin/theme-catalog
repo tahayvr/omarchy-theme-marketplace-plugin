@@ -30,7 +30,7 @@ fail() {
 
 usage() {
   cat <<USAGE
-Usage: theme-catalog [--refresh] [--full] [--metrics] [--entry <name> [--live|--fresh]] [--previews]
+Usage: theme-catalog [--refresh | --fresh] [--full] [--metrics] [--entry <name> [--live|--fresh]] [--previews]
 
   (no flags)      Print the minimal catalog: one row per theme with the fields
                   browsing needs.
@@ -41,7 +41,8 @@ Usage: theme-catalog [--refresh] [--full] [--metrics] [--entry <name> [--live|--
   --live          With --entry: ask the registry for that theme directly,
                   falling back to the cached catalog. What an install uses.
   --fresh         With --entry: ask the registry only, and fail when it does
-                  not answer. What an update uses.
+                  not answer. What an update uses. On its own: the catalog
+                  re-fetched, failing rather than falling back to the cache.
   --previews      Print "<name><TAB><path>" for each named theme's preview
                   image, downloading the ones not yet cached. Names come from
                   the arguments, or from stdin when none are given.
@@ -139,14 +140,14 @@ fetch_catalog() {
   fi
 
   rm -f "$tmp" "$etag_tmp"
-  [[ -f $file ]] || fail "could not fetch $name from $CATALOG_URL"
+  (( ! FRESH )) && [[ -f $file ]] || fail "could not fetch $name from $CATALOG_URL"
   echo "theme-catalog: offline-cache $name: could not refresh $name; using the cached copy." >&2
 }
 
 catalog_file() {
   local name="$1"
 
-  if (( REFRESH )) || stale "$CACHE_DIR/$name"; then
+  if (( REFRESH || FRESH )) || stale "$CACHE_DIR/$name"; then
     fetch_catalog "$name"
   fi
   printf '%s' "$CACHE_DIR/$name"
