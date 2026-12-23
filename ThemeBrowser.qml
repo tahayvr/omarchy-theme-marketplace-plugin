@@ -194,18 +194,19 @@ Item {
   property string fontFamily: Style.font.menuFamily
 
   // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video,
-  // download, bell, moon, sun.
+  // download, bell, moon, sun, sort.
   readonly property string glyphShuffle: "\uf074"
   readonly property string glyphSearch: ""
   readonly property string glyphRefresh: ""
   readonly property string glyphClose: ""
   readonly property string glyphStar: ""
   readonly property string glyphCheck: ""
-  readonly property string glyphVideo: "\uf03d"
+  readonly property string glyphVideo: "\uf008"
   readonly property string glyphInstalls: "\uf019"
   readonly property string glyphBell: "\uf0f3"
   readonly property string glyphDark: "\uf186"
   readonly property string glyphLight: "\uf185"
+  readonly property string glyphSort: "\uf160"
 
   property int contentMargin: Style.spacing.panelPadding
   property int contentSpacing: Style.spacing.xxl
@@ -1339,8 +1340,8 @@ Item {
                 required property string modelData
 
                 height: root.controlHeight
-                glyph: modelData === "featured" ? root.glyphStar : ""
-                label: ThemeCatalog.toggleLabel(modelData, root.tr)
+                glyph: modelData === "featured" ? root.glyphStar : modelData === "video" ? root.glyphVideo : ""
+                label: modelData === "video" ? "" : ThemeCatalog.toggleLabel(modelData, root.tr)
                 tip: modelData === "video" ? strings.t("tipVideo").arg(root.toggleKeys(modelData))
                   : root.toggleKeys(modelData)
                 count: root.compact ? undefined : root.counts[modelData]
@@ -1353,7 +1354,8 @@ Item {
             Chip {
               id: sortChip
               height: root.controlHeight
-              label: strings.t("sortBy").arg(ThemeCatalog.sortLabel(root.activeSort, root.tr))
+              glyph: root.glyphSort
+              label: ThemeCatalog.sortLabel(root.activeSort, root.tr)
               active: root.sortMenuOpen
               tip: root.sortMenuOpen ? "" : strings.t("tipSort")
               onPicked: {
