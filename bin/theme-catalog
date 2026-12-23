@@ -113,7 +113,10 @@ fetch_catalog() {
 
   if [[ $CATALOG_URL == http://* || $CATALOG_URL == https://* ]]; then
     local etag_args=(--etag-save "$etag_tmp")
-    [[ -s $etag_file && -f $file ]] && etag_args+=(--etag-compare "$etag_file")
+    # Only a copy that still reads as a catalog is worth keeping: "not modified"
+    # for a damaged one would leave it damaged.
+    [[ -s $etag_file ]] && jq -e '.themes | arrays and (length > 0)' "$file" >/dev/null 2>&1 &&
+      etag_args+=(--etag-compare "$etag_file")
     if code=$(curl --silent --compressed --location --max-redirs 3 --proto-redir =https --max-time 45 \
       "${etag_args[@]}" --output "$tmp" --write-out '%{http_code}' "$CATALOG_URL/v1/$name"); then
       if [[ $code == "304" && -f $file ]]; then
@@ -160,7 +163,8 @@ fetch_metrics() {
 
   if [[ $METRICS_URL == http://* || $METRICS_URL == https://* ]]; then
     local etag_args=(--etag-save "$etag_tmp")
-    [[ -s $etag_file && -f $file ]] && etag_args+=(--etag-compare "$etag_file")
+    [[ -s $etag_file ]] && jq -e '.themes | objects' "$file" >/dev/null 2>&1 &&
+      etag_args+=(--etag-compare "$etag_file")
     if code=$(curl --silent --compressed --location --max-redirs 3 --proto-redir =https --max-time 10 \
       "${etag_args[@]}" --output "$tmp" --write-out '%{http_code}' "$METRICS_URL" 2>/dev/null); then
       if [[ $code == "304" && -f $file ]]; then
@@ -205,7 +209,6 @@ print_metrics() {
 print_previews() {
   local catalog
   local requested
-  local pending_names=()
   local pending_dests=()
   local pending_urls=()
   local lookup_names=()
@@ -229,7 +232,6 @@ print_previews() {
     if [[ -s $dest ]]; then
       printf '%s\t%s\n' "$slug" "$dest"
     else
-      pending_names+=("$slug")
       pending_dests+=("$dest")
       pending_urls+=("$url")
     fi
@@ -260,7 +262,7 @@ print_previews() {
     ' "$catalog")
   fi
 
-  (( ${#pending_names[@]} > 0 )) || return 0
+  (( ${#pending_dests[@]} > 0 )) || return 0
 
   local i dirs=() cfg
   for dest in "${pending_dests[@]}"; do
@@ -268,24 +270,27 @@ print_previews() {
   done
   mkdir -p "${dirs[@]}"
 
-  # Reuse HTTP/2 connections across up to 8 parallel preview downloads.
+  # Reuse HTTP/2 connections across up to 8 parallel preview downloads. curl
+  # names each file as it finishes, with how that went, so a preview shows as
+  # soon as it lands and one that broke off partway is never taken for whole.
+  # It names them on stderr, since it holds back what it writes to a pipe.
   cfg=$(mktemp "$CACHE_DIR/.curl.XXXXXX") || return 0
-  for (( i = 0; i < ${#pending_names[@]}; i++ )); do
+  printf 'write-out = "%%{stderr}%%{exitcode}\\t%%{filename_effective}\\n"\n' >"$cfg"
+  for (( i = 0; i < ${#pending_urls[@]}; i++ )); do
     printf 'url = "%s"\noutput = "%s.tmp"\n' "${pending_urls[i]}" "${pending_dests[i]}" >>"$cfg"
   done
-  curl --parallel --parallel-max 8 --silent --fail --location --max-redirs 3 \
-    --proto-redir =https --max-time 30 --config "$cfg" || true
-  rm -f "$cfg"
 
-  for (( i = 0; i < ${#pending_names[@]}; i++ )); do
-    dest="${pending_dests[i]}"
-    if [[ -s "$dest.tmp" ]]; then
-      mv -f "$dest.tmp" "$dest"
-      printf '%s\t%s\n' "${pending_names[i]}" "$dest"
-    else
-      rm -f "$dest.tmp"
-    fi
-  done
+  local code tmp
+  while IFS=$'\t' read -r code tmp; do
+    [[ $code == "0" && -s $tmp ]] || continue
+    dest="${tmp%.tmp}"
+    mv -f "$tmp" "$dest" || continue
+    name="${dest%/*}"
+    printf '%s\t%s\n' "${name##*/}" "$dest"
+  done < <(curl --parallel --parallel-max 8 --silent --fail --location --max-redirs 3 \
+    --proto-redir =https --max-time 30 --config "$cfg" 2>&1 >/dev/null)
+
+  rm -f "$cfg" "${pending_dests[@]/%/.tmp}"
 }
 
 # One theme straight from the registry, bypassing the cache: an install should

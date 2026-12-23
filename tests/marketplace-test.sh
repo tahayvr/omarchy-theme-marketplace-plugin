@@ -47,7 +47,8 @@ theme_files() { bash "$PLUGIN/bin/theme-files"; }
 # --- setup ------------------------------------------------------------------
 
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+server=""
+trap '[[ -z $server ]] || kill "$server" 2>/dev/null; rm -rf "$TMP"' EXIT
 
 HOME_DIR="$TMP/home"
 CDN="$TMP/cdn"
@@ -542,5 +543,86 @@ assert_equal "themes are looked for where Omarchy keeps them, whatever XDG_CONFI
 XDG_CONFIG_HOME="$TMP/elsewhere" install_theme beta >/dev/null 2>&1 || true
 [[ ! -e $TMP/elsewhere/omarchy/themes ]] || fail "and installed there too"
 pass "and installed there too"
+
+# --- over http: broken downloads and a damaged cache -------------------------
+
+# file:// has no ETags and never breaks off, so these need a server.
+if command -v python3 >/dev/null; then
+  cat >"$TMP/server.py" <<'PY'
+import http.server, json, sys, time
+COMMIT = "1" * 40
+CATALOG = json.dumps({"themes": [{"slug": s, "commit": COMMIT} for s in ("slow", "cut", "gone", "good")]}).encode()
+METRICS = b'{"themes":{"good":{"total":1,"week":1,"month":1}}}'
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *args): pass
+    def reply(self, code, body=b"", etag=None, length=None):
+        self.send_response(code)
+        if etag: self.send_header("ETag", etag)
+        if code != 304: self.send_header("Content-Length", str(length or len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+        self.wfile.flush()
+    def do_GET(self):
+        if self.path.endswith(".json"):
+            if self.headers.get("If-None-Match") == '"v1"': return self.reply(304, etag='"v1"')
+            return self.reply(200, METRICS if "metrics" in self.path else CATALOG, '"v1"')
+        if "/gone/" in self.path: return self.reply(404, b"no")
+        if "/slow/" in self.path: time.sleep(1.5)
+        if "/cut/" in self.path:
+            self.reply(200, b"x" * 100, length=500)
+            self.close_connection = True
+            return self.connection.shutdown(2)
+        self.reply(200, b"x" * 500)
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+server.handle_error = lambda *args: None
+with open(sys.argv[1] + ".new", "w") as f: f.write(str(server.server_port))
+import os; os.rename(sys.argv[1] + ".new", sys.argv[1])
+server.serve_forever()
+PY
+  python3 "$TMP/server.py" "$TMP/port" &
+  server=$!
+  for _ in $(seq 100); do [[ -s $TMP/port ]] && break; sleep 0.1; done
+  [[ -s $TMP/port ]] || fail "the test server starts"
+
+  http_catalog() {
+    local origin="http://127.0.0.1:$(<"$TMP/port")"
+    XDG_CACHE_HOME="$TMP/http-cache" THEME_MARKETPLACE_CATALOG_URL="$origin" \
+      THEME_MARKETPLACE_METRICS_URL="$origin/metrics.json" bash "$PLUGIN/bin/theme-catalog" "$@"
+  }
+  http_cache="$TMP/http-cache/tahayvr.theme-marketplace"
+  sha=$(printf '1%.0s' {1..40})
+
+  whole=$(http_catalog --full --refresh)
+  touch -d '1 day ago' "$http_cache/catalog.json"
+  assert_equal "an unchanged catalog is kept" "$(http_catalog --full)" "$whole"
+  [[ -n $(find "$http_cache/catalog.json" -mmin -5) ]] || fail "and counts as fresh again"
+  pass "and counts as fresh again"
+  echo '{"themes":[{"slu' >"$http_cache/catalog.json"
+  assert_equal "a refresh repairs a damaged catalog" "$(http_catalog --full --refresh)" "$whole"
+  counts=$(http_catalog --metrics)
+  echo '{"the' >"$http_cache/metrics.json"
+  assert_equal "and damaged install counts" "$(http_catalog --metrics --refresh)" "$counts"
+
+  # The quick one goes first: over plain http curl holds the rest until the
+  # first answer says whether they can share its connection.
+  landed=""
+  while IFS=$'\t' read -r name _; do
+    [[ -n $landed || ! -e $http_cache/previews/slow/$sha-480.webp ]] || fail "a preview is reported before a slower one lands"
+    landed+="$name "
+  done < <(http_catalog --previews --size 480 "good:$sha" "cut:$sha" "gone:$sha" "slow:$sha")
+  assert_equal "each preview is reported as it lands, and only whole ones" "$landed" "good slow "
+  [[ ! -e $http_cache/previews/cut/$sha-480.webp ]] || fail "a download that broke off is not kept"
+  pass "a download that broke off is not kept"
+  assert_equal "and nothing half-done is left behind" \
+    "$(find "$http_cache" -name '*.tmp' -o -name '.curl.*')" ""
+
+  kill "$server"
+  server=""
+else
+  echo "skip - no python3 for the http tests"
+fi
 
 echo "all marketplace tests passed"

@@ -742,21 +742,31 @@ Item {
     root.setCollection(ThemeCatalog.nextCollection(root.collections, root.filters.collection, delta))
   }
 
+  // A search from the pane is of every theme, so it leaves the updates view.
+  function searchFrom(text) {
+    if (root.updatesView) {
+      var filters = {}
+      for (var key in root.filters) filters[key] = root.filters[key]
+      filters.outdated = false
+      root.filters = filters
+    }
+    root.setSearch(text)
+    root.scrollToSelection()
+  }
+
   // Themes colored like this one: its accent goes into the search, where it
   // can be read, edited and cleared like any other.
   function searchByColor(color) {
     var hex = ThemeCatalog.parseHex(color)
     if (!hex) return
-    root.setSearch(hex)
-    root.scrollToSelection()
+    root.searchFrom(hex)
   }
 
   // Everything this artist has listed: their name goes into the search.
   function searchByArtist() {
     root.settle()
     if (!root.current || !root.current.artist) return
-    root.setSearch(root.current.artist)
-    root.scrollToSelection()
+    root.searchFrom(root.current.artist)
   }
 
   // Somewhere else in what is showing, for when nothing in particular is wanted.
@@ -1880,7 +1890,7 @@ Item {
 
                       height: Style.font.caption + Style.spacing.sm * 2 + Style.spacing.xs
                       label: modelData
-                      onPicked: root.setSearch(modelData)
+                      onPicked: root.searchFrom(modelData)
                     }
                   }
                 }
