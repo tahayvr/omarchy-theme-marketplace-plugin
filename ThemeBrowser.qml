@@ -46,6 +46,7 @@ Item {
     id: libraryFile
     path: root.libraryPath
     blockLoading: true
+    blockWrites: true
     atomicWrites: true
     printErrors: false
     onSaveFailed: root.showStatus(strings.t("libraryError"))
@@ -60,13 +61,20 @@ Item {
     printErrors: false
   }
 
-  Component.onCompleted: {
+  Component.onCompleted: root.loadLibrary()
+
+  // Read again at each opening and each release check, not only at startup, so
+  // a change made elsewhere meanwhile is taken up rather than saved over.
+  function loadLibrary() {
+    libraryFile.reload()
+    libraryFile.waitForJob()
     var text = libraryFile.text()
     if (Library.damaged(text)) {
       damagedFile.setText(text)
       root.libraryDamaged = true
     }
     root.library = Library.read(text)
+    Library.mark(root.themes, root.library)
   }
 
   function saveLibrary(next) {
@@ -212,7 +220,10 @@ Item {
     command: root.script("theme-catalog").concat(["--full", "--refresh"])
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.checkReleases(ThemeCatalog.readCatalog(text))
+      onStreamFinished: {
+        if (!root.opened) root.loadLibrary()
+        root.checkReleases(ThemeCatalog.readCatalog(text))
+      }
     }
     // It only has something to say when the registry could not be reached.
     stderr: StdioCollector {
@@ -476,6 +487,7 @@ Item {
     root.lightboxOpen = false
     root.confirmingRemove = false
     root.tipText = ""
+    root.loadLibrary()
     root.loadError = ""
     root.newCutoff = ThemeCatalog.newCutoff()
     // Put what is already loaded in this opening's order first, so it starts at
