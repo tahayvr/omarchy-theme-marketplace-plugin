@@ -145,30 +145,30 @@ assertEqual(Catalog.parseCatalog('{"themes": [').length, 0, 'malformed JSON pars
 assertEqual(Catalog.parseCatalog('').length, 0, 'an empty body parses to nothing')
 assertEqual(Catalog.parseCatalog('{"generated_at":"x"}').length, 0, 'a catalog with no themes parses to nothing')
 
-// ---------------------------------------------------------------- colours
+// ---------------------------------------------------------------- colors
 //
-// A colour typed into the search finds the themes whose accent sits near it,
-// closest first. A colour's name finds the themes of that hue.
+// A color typed into the search finds the themes whose accent sits near it,
+// closest first. A color's name finds the themes of that hue.
 assertEqual(Catalog.parseHex('#F80'), '#ff8800', 'three digits widen to six')
 assertEqual(Catalog.parseHex('#ff8800'), '#ff8800', 'six digits are taken as they are')
-assertEqual(Catalog.parseHex('#ff88'), null, 'four digits are not a colour')
-assertEqual(Catalog.parseHex('orange'), null, 'a word is not a hex colour')
+assertEqual(Catalog.parseHex('#ff88'), null, 'four digits are not a color')
+assertEqual(Catalog.parseHex('orange'), null, 'a word is not a hex color')
 
-assertEqual(Catalog.searchColor('#3355ff'), '#3355ff', 'a hex code in the search is its colour')
-assertEqual(Catalog.searchColor('dune #c62'), '#cc6622', 'a colour can sit beside words')
-assertEqual(Catalog.searchColor('#33'), '', 'a half-typed colour is not one yet')
+assertEqual(Catalog.searchColor('#3355ff'), '#3355ff', 'a hex code in the search is its color')
+assertEqual(Catalog.searchColor('dune #c62'), '#cc6622', 'a color can sit beside words')
+assertEqual(Catalog.searchColor('#33'), '', 'a half-typed color is not one yet')
 assertEqual(Catalog.searchColor('facade'), '', 'a word made of hex digits is still a word')
 
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: '#3355ff' }, [], today)), 'alpha',
   'a hex code finds the theme with that accent')
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: '#3050f8' }, [], today)), 'alpha',
-  'a colour near an accent finds it')
+  'a color near an accent finds it')
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: '#00ff00' }, [], today)), '',
-  'a colour near no accent finds nothing')
+  'a color near no accent finds nothing')
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: '#33' }, [], today)), 'alpha beta',
-  'a half-typed colour narrows nothing')
+  'a half-typed color narrows nothing')
 assertEqual(names(Catalog.filterThemes(themes, { ...empty, search: 'beta #3355ff' }, [], today)), '',
-  'words and a colour both have to hold')
+  'words and a color both have to hold')
 
 const shades = Catalog.parseCatalog(JSON.stringify({ themes: [
   { slug: 'far', name: 'A Far', colors: { accent: '#4466ee' } },
@@ -176,12 +176,12 @@ const shades = Catalog.parseCatalog(JSON.stringify({ themes: [
   { slug: 'bare', name: 'Bare' }
 ] }))
 assertEqual(names(Catalog.filterThemes(shades, { ...empty, search: '#3355ff' }, [], today)), 'exact far',
-  'a colour search reads closest first and skips a theme with no accent')
+  'a color search reads closest first and skips a theme with no accent')
 assertEqual(names(Catalog.filterThemes(shades, { ...empty, search: '#3355ff' }, [], today, 'closest')), 'exact far',
   'closest is an order that can be asked for by name')
 assertEqual(names(Catalog.filterThemes(shades, { ...empty, search: '#3355ff' }, [], today, 'name')), 'far exact',
   'and another order can be picked over it')
-assertEqual(Catalog.sortLabel('closest'), 'Closest colour', 'the closest order has a label')
+assertEqual(Catalog.sortLabel('closest'), 'Closest color', 'the closest order has a label')
 
 // The description is searched by the start of its words, so a short word does
 // not turn up inside longer ones.

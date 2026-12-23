@@ -4,7 +4,7 @@ Browse the community themes listed on [themes.omarchy.org](https://themes.omarch
 
 ![Theme Marketplace](preview.png)
 
-A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, licence and listing date. Filter by dark or light, featured, installed or video wallpapers; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or colour. A colour can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
+A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, license and listing date. Filter by dark or light, featured, installed or video wallpapers; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or color. A color can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
 
 ## Install
 
@@ -41,7 +41,7 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 | Ctrl+P | Update the theme to its newest validated commit (when the Update button shows) |
 | Ctrl+S | Cycle the sort order |
 | Tab, Shift+Tab | Step through the collections |
-| Ctrl+L | Find themes coloured like the selected one |
+| Ctrl+L | Find themes colored like the selected one |
 | Alt+1 to Alt+5 | Toggle Dark, Light, Featured, Installed, Video |
 | Ctrl+B | Show everything by the selected theme's artist |
 | Ctrl+G | Jump to a random theme in the list |
@@ -52,7 +52,7 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 
 A listed theme is a stranger's repository picked off a wall of previews, so the marketplace installs it more carefully than `omarchy theme install <url>` does:
 
-- **Only colour and art is checked out.** The clone is a sparse, blobless checkout of `colors.toml`, `alacritty.toml`, `light.mode`, the preview image, licence and readme files, and the images and videos directly in `backgrounds/` (plus `backgrounds/intros/` and `backgrounds/loops/`). Scripts, Lua, editor configs and everything else never reach the disk, or even get downloaded. The list is in [`bin/theme-files`](bin/theme-files).
+- **Only color and art is checked out.** The clone is a sparse, blobless checkout of `colors.toml`, `alacritty.toml`, `light.mode`, the preview image, license and readme files, and the images and videos directly in `backgrounds/` (plus `backgrounds/intros/` and `backgrounds/loops/`). Scripts, Lua, editor configs and everything else never reach the disk, or even get downloaded. The list is in [`bin/theme-files`](bin/theme-files).
 - **It is pinned to the commit the marketplace validated.** The theme is checked out at that exact commit, not its branch, so nothing pushed after validation is installed. A repo that no longer has the commit is refused rather than installed at its latest.
 - **It installs under the listed name**, in `~/.config/omarchy/themes/<name>`, and a marker inside its clone, `.git/omarchy-marketplace`, records the repo and commit (never staged by Omarchy, and nothing a theme repository can ship itself).
 - **Your own copies are never touched.** A theme folder without the marker (one you cloned, made, or installed from a URL) or a symlink to your working copy is never installed over or removed from here; the marketplace labels it "Your copy".
@@ -102,6 +102,6 @@ omarchy plugin validate .
 
 `tests/marketplace-test.sh` serves a fixture catalog over `file://` and installs from git repositories it creates, with `omarchy-theme-set` stubbed, so it never touches your themes.
 
-## Licence
+## License
 
 Apache-2.0

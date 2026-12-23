@@ -16,7 +16,7 @@ import "components"
 // Open it with the bar icon, or from a keybinding:
 //   omarchy-shell shell toggle tahayvr.theme-marketplace '{}'
 // The payload can preset the filters, e.g. '{"light":true,"search":"dune"}',
-// '{"search":"#ff8800"}' for a colour or '{"collection":"winter"}'.
+// '{"search":"#ff8800"}' for a color or '{"collection":"winter"}'.
 Item {
   id: root
 
@@ -37,15 +37,15 @@ Item {
 
   property bool opened: false
   property var filters: ThemeCatalog.emptyFilters()
-  // Escape, a colour or artist search and the flags a browse opens with all set
+  // Escape, a color or artist search and the flags a browse opens with all set
   // the search here; the field follows.
   onFiltersChanged: if (searchInput.text !== (filters.search || "")) searchInput.text = filters.search || ""
   property string sort: "stars"
   property bool userPickedSort: false
   property var metricsMap: ({})
   property bool hasMetrics: false
-  // A colour search reads closest first until another order is picked; a new
-  // colour puts it back.
+  // A color search reads closest first until another order is picked; a new
+  // color puts it back.
   property bool byCloseness: true
   // A collection likewise reads in its curators' order until another is picked.
   property bool byCuration: true
@@ -63,6 +63,8 @@ Item {
   // What the control under a resting pointer is for, shown just below it.
   property string tipText: ""
   property string tipPending: ""
+  // Whose tip it is: its words can change under the pointer, the bell's do.
+  property Item tipItem: null
   property real tipX: 0
   property real tipY: 0
 
@@ -79,10 +81,12 @@ Item {
       var under = item.mapToItem(card, item.width / 2, item.height)
       root.tipX = under.x
       root.tipY = under.y + Style.spacing.md
+      root.tipItem = item
       root.tipPending = text
       tipTimer.restart()
-    } else if (!hovered && (root.tipPending === text || root.tipText === text)) {
+    } else if (!hovered && root.tipItem === item) {
       tipTimer.stop()
+      root.tipItem = null
       root.tipPending = ""
       root.tipText = ""
     }
@@ -120,7 +124,7 @@ Item {
   // Showing the themes with an update waiting, which the bell opens.
   readonly property bool updatesView: filters.outdated === true
   readonly property var currentCollection: ThemeCatalog.collectionBySlug(collections, filters.collection)
-  // The colour the search asks for, "#rrggbb", when it asks for one.
+  // The color the search asks for, "#rrggbb", when it asks for one.
   readonly property string searchColor: ThemeCatalog.searchColor(filters.search)
   property var installedNames: []
   property var installedSet: ({})
@@ -344,7 +348,7 @@ Item {
       return
     }
 
-    // The full catalog: it carries the description, licence and dates the
+    // The full catalog: it carries the description, license and dates the
     // detail pane shows, and it is read from a local cache.
     catalogProc.command = root.script("theme-catalog").concat(["--full"])
     if (force === true) catalogProc.command = catalogProc.command.concat(["--refresh"])
@@ -642,7 +646,7 @@ Item {
     if (motion.length > 0)
       rows.push({ label: strings.t("detailMotion"), value: motion.join(" · ") })
 
-    rows.push({ label: strings.t("detailLicence"), value: theme.license || strings.t("licenceNotStated") })
+    rows.push({ label: strings.t("detailLicense"), value: theme.license || strings.t("licenseNotStated") })
     rows.push({ label: strings.t("detailListed"), value: root.listedDate(theme.addedAt) || "—" })
     return rows
   }
@@ -738,7 +742,7 @@ Item {
     root.setCollection(ThemeCatalog.nextCollection(root.collections, root.filters.collection, delta))
   }
 
-  // Themes coloured like this one: its accent goes into the search, where it
+  // Themes colored like this one: its accent goes into the search, where it
   // can be read, edited and cleared like any other.
   function searchByColor(color) {
     var hex = ThemeCatalog.parseHex(color)
@@ -1276,7 +1280,7 @@ Item {
               }
             }
 
-            // The colour being searched for, so a hex code can be seen.
+            // The color being searched for, so a hex code can be seen.
             Rectangle {
               id: searchSwatch
               visible: root.searchColor !== ""
@@ -2016,7 +2020,7 @@ Item {
                   ActionButton {
                     width: secondaryRow.buttonWidth
                     label: strings.t("themePage")
-                    keys: "Ctrl+O"
+                    tip: strings.t("tipThemePage")
                     onPicked: root.openThemePage()
                   }
 
@@ -2027,7 +2031,7 @@ Item {
                     width: secondaryRow.buttonWidth
                     visible: root.canUpdate()
                     label: strings.t("update")
-                    keys: "Ctrl+P"
+                    tip: strings.t("tipUpdate")
                     onPicked: root.runOnCurrent("update")
                   }
 
@@ -2359,7 +2363,7 @@ Item {
     id: actionButton
 
     property string label: ""
-    property string keys: ""
+    property string tip: ""
     signal picked()
 
     height: root.controlHeight
@@ -2383,26 +2387,13 @@ Item {
         font.pixelSize: Style.font.body
         elide: Text.ElideRight
       }
-
-      // Three buttons share a narrow pane: the key gives way before the
-      // label runs into the next button.
-      Text {
-        textFormat: Text.PlainText
-        anchors.verticalCenter: parent.verticalCenter
-        visible: actionButton.keys !== ""
-          && actionLabel.implicitWidth + implicitWidth + Style.spacing.md * 3 <= actionButton.width
-        text: actionButton.keys
-        color: root.foreground
-        opacity: 0.5
-        font.family: root.fontFamily
-        font.pixelSize: Style.font.bodySmall
-      }
     }
 
     MouseArea {
       id: actionMouse
       anchors.fill: parent
       hoverEnabled: true
+      onContainsMouseChanged: root.hoverTip(actionButton, actionButton.tip, containsMouse)
       cursorShape: Qt.PointingHandCursor
       onClicked: actionButton.picked()
     }

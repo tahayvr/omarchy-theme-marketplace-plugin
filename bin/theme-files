@@ -2,7 +2,7 @@
 
 # The files the theme marketplace takes out of a theme repository the marketplace
 # listed. A listed theme is a stranger's repository that the user picked off a
-# wall of previews, and a theme is only colour and art: theme-install hands
+# wall of previews, and a theme is only color and art: theme-install hands
 # this list to git's sparse-checkout so nothing else is ever written to disk,
 # and theme-update applies it again as the theme moves, so a list tightened by
 # a newer version of this plugin reaches themes installed under the old one.
@@ -16,13 +16,13 @@ set -uo pipefail
 # decides what is on disk to stage at all, so the two lists have to agree.
 # Order matters: these are gitignore patterns, and a later one overrides an
 # earlier one.
-# tests/marketplace-test.sh fails when a colour file Omarchy generates has a
+# tests/marketplace-test.sh fails when a color file Omarchy generates has a
 # pattern here.
 #
 # Quoted because these are patterns for git, and an unquoted one is a glob bash
 # would expand against this machine's own files.
 THEME_FILES=(
-  # Palette and mode. Every app's colours are generated from colors.toml
+  # Palette and mode. Every app's colors are generated from colors.toml
   # (default/themed/*.tpl), so a listed theme ships none of those files.
   # alacritty.toml is never staged, but it is where omarchy-theme-set derives
   # colors.toml for themes written before it existed.
@@ -31,7 +31,7 @@ THEME_FILES=(
   "/light.mode"
 
   # The image the theme is shown by. The boot splash and login screen take
-  # their colours from colors.toml (splash_background and the rest), and icon
+  # their colors from colors.toml (splash_background and the rest), and icon
   # sets are chosen apart from the theme, so a listed theme ships no unlock
   # images or icons.theme.
   "/preview.png"

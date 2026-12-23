@@ -231,7 +231,7 @@ pass "what Omarchy never reads is left in the repo"
 
 assert_equal "the checkout stays restricted afterwards" "$(git -C "$THEMES/alpha" config core.sparseCheckout)" "true"
 
-# Every colour file Omarchy generates comes from colors.toml, so a listed
+# Every color file Omarchy generates comes from colors.toml, so a listed
 # theme's own copy is never checked out. Derived from the installed Omarchy's
 # templates, so a new one upstream is covered without a change here.
 patterns=$(theme_files | sed 's|^/||' | grep -v '^!')
@@ -248,8 +248,8 @@ for tpl in "${OMARCHY_PATH:-/usr/share/omarchy}"/default/themed/*.tpl; do
 done
 # alacritty.toml is the one exception: a palette source for old themes, never staged.
 shipped=("${shipped[@]/alacritty.toml/}")
-[[ -z ${shipped[*]// /} ]] || fail "no colour file Omarchy generates is taken from a listed theme" "still checks out: ${shipped[*]}"
-pass "no colour file Omarchy generates is taken from a listed theme"
+[[ -z ${shipped[*]// /} ]] || fail "no color file Omarchy generates is taken from a listed theme" "still checks out: ${shipped[*]}"
+pass "no color file Omarchy generates is taken from a listed theme"
 
 # A swap that fails and cannot be undone keeps the old copy rather than
 # cleaning it away with the staging folder. Every move onto the theme's own

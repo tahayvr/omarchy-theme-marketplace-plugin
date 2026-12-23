@@ -224,17 +224,17 @@ function nextCollection(collections, slug, delta) {
   return slugs[(at + delta + slugs.length) % slugs.length]
 }
 
-// ---------------------------------------------------------------- colours
+// ---------------------------------------------------------------- colors
 //
-// A search can carry a colour: "#ff8800" or "#f80" finds the themes with a
-// colour near it, closest first, and a colour's name finds the themes of that
+// A search can carry a color: "#ff8800" or "#f80" finds the themes with a
+// color near it, closest first, and a color's name finds the themes of that
 // hue. Nearness is measured in OKLab, where equal distances look about equally
-// different, against the theme's accent: the one colour that is the theme's
+// different, against the theme's accent: the one color that is the theme's
 // own, where the rest of a palette holds a red, a green and a blue whatever
-// the theme looks like. Every theme this finds, themes.omarchy.org's colour
+// the theme looks like. Every theme this finds, themes.omarchy.org's color
 // search finds too, in the same order; the site finds some more besides.
 
-// How far an accent may sit from the colour asked for and still count.
+// How far an accent may sit from the color asked for and still count.
 var COLOR_REACH = 0.08
 
 // Names people type for the hues the catalog sorts themes into.
@@ -285,8 +285,8 @@ function colorDistance(theme, lab) {
   return Math.sqrt(dl * dl + da * da + db * db)
 }
 
-// What was typed, taken apart: the words to look for and the colour, if any.
-// A word that starts with # is a colour or the start of one, never text, so a
+// What was typed, taken apart: the words to look for and the color, if any.
+// A word that starts with # is a color or the start of one, never text, so a
 // half-typed "#ff8" narrows nothing rather than emptying the grid.
 function parseSearch(search) {
   var parts = String(search || "").trim().toLowerCase().split(/\s+/)
@@ -306,7 +306,7 @@ function parseSearch(search) {
   return { words: words, color: color }
 }
 
-// The colour a search asks for, as "#rrggbb", or "" when it asks for none.
+// The color a search asks for, as "#rrggbb", or "" when it asks for none.
 function searchColor(search) {
   return parseSearch(search).color
 }
@@ -447,7 +447,7 @@ function sortLabel(sort, tr) {
   if (sort === "installs") return t("sortInstalls", "Most installed")
   if (sort === "newest") return t("sortNewest", "Newest")
   if (sort === "name") return t("sortName", "A\u2013Z")
-  if (sort === "closest") return t("sortClosest", "Closest colour")
+  if (sort === "closest") return t("sortClosest", "Closest color")
   if (sort === "curated") return t("sortCurated", "Curators' order")
   return t("sortStars", "Most starred")
 }
@@ -593,7 +593,7 @@ function filterThemes(themes, filters, installedNames, today, sort, collections)
   var out = picked.themes
 
   if (picked.distances && (!sort || sort === "closest")) {
-    // A colour search reads closest first until another order is asked for.
+    // A color search reads closest first until another order is asked for.
     var distances = picked.distances
     out.sort(function(a, b) { return (distances[a.name] - distances[b.name]) || byTitle(a, b) })
   } else {
