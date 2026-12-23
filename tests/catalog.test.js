@@ -303,7 +303,7 @@ nodeAssert.deepStrictEqual(qPair.counts, Catalog.counts(themes, { ...empty, coll
 
 const qOutdated = Catalog.query(themes, { ...empty, outdated: true }, ['beta'], today, 'stars', collections, ['beta'])
 assertEqual(names(qOutdated.themes), 'beta', 'query() filters to outdated themes when filters.outdated is true')
-assertEqual(Catalog.newCutoff(today), '2026-08-30', 'newCutoff returns ISO date 14 days prior')
+assertEqual(Catalog.newCutoff(today), '2026-09-06', 'newCutoff returns ISO date 7 days prior')
 
 // Every translation key referenced in QML must exist in i18n/en.json.
 const pluginRoot = path.join(__dirname, '..')

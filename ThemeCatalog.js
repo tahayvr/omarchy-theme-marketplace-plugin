@@ -2,7 +2,7 @@
 // parsed, and which entries a set of filters leaves on screen. Kept out of the
 // QML so tests/catalog.test.js can load it in Node.
 
-var NEW_WINDOW_DAYS = 14
+var NEW_WINDOW_DAYS = 7
 
 // A theme name is about to be handed to omarchy-theme-install on a command
 // line, so the catalog is held to the same characters that command accepts.
