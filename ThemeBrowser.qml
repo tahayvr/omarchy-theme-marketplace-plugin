@@ -194,7 +194,7 @@ Item {
   property string fontFamily: Style.font.menuFamily
 
   // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video,
-  // download, bell.
+  // download, bell, moon, sun.
   readonly property string glyphShuffle: "\uf074"
   readonly property string glyphSearch: ""
   readonly property string glyphRefresh: ""
@@ -204,6 +204,8 @@ Item {
   readonly property string glyphVideo: "\uf03d"
   readonly property string glyphInstalls: "\uf019"
   readonly property string glyphBell: "\uf0f3"
+  readonly property string glyphDark: "\uf186"
+  readonly property string glyphLight: "\uf185"
 
   property int contentMargin: Style.spacing.panelPadding
   property int contentSpacing: Style.spacing.xxl
@@ -241,8 +243,8 @@ Item {
 
   readonly property var modeChoices: [
     { key: "all", label: strings.t("filterAll") },
-    { key: "dark", label: strings.t("filterDark") },
-    { key: "light", label: strings.t("filterLight") }
+    { key: "dark", glyph: glyphDark, label: strings.t("filterDark") },
+    { key: "light", glyph: glyphLight, label: strings.t("filterLight") }
   ]
   readonly property string mode: filters.dark ? "dark" : filters.light ? "light" : "all"
 
@@ -1317,8 +1319,10 @@ Item {
                     required property var modelData
 
                     height: root.controlHeight - Style.spacing.xs * 2
-                    label: modelData.label
-                    tip: root.toggleKeys(modelData.key)
+                    // Dark and Light are a moon and a sun, named on hover.
+                    glyph: modelData.glyph || ""
+                    label: modelData.glyph ? "" : modelData.label
+                    tip: modelData.glyph ? modelData.label + " · " + root.toggleKeys(modelData.key) : ""
                     count: root.compact ? undefined : root.counts[modelData.key]
                     active: root.mode === modelData.key
                     outlined: false
@@ -2224,6 +2228,7 @@ Item {
 
       Text {
         textFormat: Text.PlainText
+        visible: chip.label !== ""
         text: chip.label
         color: root.foreground
         opacity: chip.active ? 1 : 0.75
