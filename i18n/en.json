@@ -19,7 +19,7 @@
   "detailMotion": "Intros and loops",
   "detailStyle": "Style",
   "detailWallpapers": "Wallpapers",
-  "emptyHint": "Esc clears the search and filters",
+  "emptyHint": "%1 clears the search and filters",
   "filterAll": "All",
   "filterBookmarks": "Bookmarks",
   "filterDark": "Dark",
