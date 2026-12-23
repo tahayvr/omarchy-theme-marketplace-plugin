@@ -556,7 +556,7 @@ pass "and installed there too"
 # file:// has no ETags and never breaks off, so these need a server.
 if command -v python3 >/dev/null; then
   cat >"$TMP/server.py" <<'PY'
-import http.server, json, sys, time
+import http.server, json, os, sys, time
 COMMIT = "1" * 40
 CATALOG = json.dumps({"themes": [{"slug": s, "commit": COMMIT} for s in ("slow", "cut", "gone", "good")]}).encode()
 METRICS = b'{"themes":{"good":{"total":1,"week":1,"month":1}}}'
@@ -576,7 +576,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.headers.get("If-None-Match") == '"v1"': return self.reply(304, etag='"v1"')
             return self.reply(200, METRICS if "metrics" in self.path else CATALOG, '"v1"')
         if "/gone/" in self.path: return self.reply(404, b"no")
-        if "/slow/" in self.path: time.sleep(1.5)
+        if "/slow/" in self.path:
+            # Held until the reader has seen the first preview, however late.
+            for _ in range(200):
+                if os.path.exists(sys.argv[1] + ".release"): break
+                time.sleep(0.1)
         if "/cut/" in self.path:
             self.reply(200, b"x" * 100, length=500)
             self.close_connection = True
@@ -586,7 +590,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 server.handle_error = lambda *args: None
 with open(sys.argv[1] + ".new", "w") as f: f.write(str(server.server_port))
-import os; os.rename(sys.argv[1] + ".new", sys.argv[1])
+os.rename(sys.argv[1] + ".new", sys.argv[1])
 server.serve_forever()
 PY
   python3 "$TMP/server.py" "$TMP/port" &
@@ -618,6 +622,7 @@ PY
   landed=""
   while IFS=$'\t' read -r name _; do
     [[ -n $landed || ! -e $http_cache/previews/slow/$sha-480.webp ]] || fail "a preview is reported before a slower one lands"
+    touch "$TMP/port.release"
     landed+="$name "
   done < <(http_catalog --previews --size 480 "good:$sha" "cut:$sha" "gone:$sha" "slow:$sha")
   assert_equal "each preview is reported as it lands, and only whole ones" "$landed" "good slow "
@@ -631,5 +636,31 @@ PY
 else
   echo "skip - no python3 for the http tests"
 fi
+
+# --- previews of a commit the catalog has moved on from ----------------------
+
+# A release check can bring in a new catalog under an open browser, which still
+# shows the old one's previews: they outlive it by a day.
+moving_catalog() {
+  mkdir -p "$TMP/moving/v1"
+  printf '{"themes":[{"slug":"good","commit":"%s"}]}' "$1" >"$TMP/moving/v1/catalog.json"
+  XDG_CACHE_HOME="$TMP/moving-cache" THEME_MARKETPLACE_CATALOG_URL="file://$TMP/moving" \
+    bash "$PLUGIN/bin/theme-catalog" --full --refresh >/dev/null
+}
+old=$(printf '1%.0s' {1..40})
+next=$(printf '2%.0s' {1..40})
+moving_catalog "$old"
+kept="$TMP/moving-cache/tahayvr.theme-marketplace/previews/good"
+mkdir -p "$kept"
+touch -d '9 days ago' "$kept/$old-480.webp" "$kept/$next-480.webp"
+moving_catalog "$next"
+[[ -e $kept/$old-480.webp ]] || fail "a preview outlives the catalog that replaced it"
+pass "a preview outlives the catalog that replaced it"
+touch -d '2 days ago' "$kept/$old-480.webp"
+moving_catalog "$next"
+[[ ! -e $kept/$old-480.webp ]] || fail "and is removed a day later"
+pass "and is removed a day later"
+[[ -e $kept/$next-480.webp ]] || fail "a listed preview is kept however old it is"
+pass "a listed preview is kept however old it is"
 
 echo "all marketplace tests passed"
