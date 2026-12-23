@@ -527,4 +527,20 @@ for smuggled in postinstall.sh colors.toml/later.lua; do
 done
 pass "what a later commit adds is held to the same list"
 
+# --- damaged markers and a moved XDG_CONFIG_HOME ----------------------------
+
+cp "$THEMES/alpha/.git/omarchy-marketplace" "$TMP/alpha-marker"
+echo '{"name":"alpha",' >"$THEMES/alpha/.git/omarchy-marketplace"
+output=$(pinned --commits 2>/dev/null)
+assert_contains "a damaged marker does not hide the themes after it" "$output" "delta"
+[[ $output != *alpha* ]] || fail "a damaged marker names nothing"
+cp "$TMP/alpha-marker" "$THEMES/alpha/.git/omarchy-marketplace"
+
+expected=$(pinned --names)
+assert_equal "themes are looked for where Omarchy keeps them, whatever XDG_CONFIG_HOME says" \
+  "$(XDG_CONFIG_HOME="$TMP/elsewhere" pinned --names)" "$expected"
+XDG_CONFIG_HOME="$TMP/elsewhere" install_theme beta >/dev/null 2>&1 || true
+[[ ! -e $TMP/elsewhere/omarchy/themes ]] || fail "and installed there too"
+pass "and installed there too"
+
 echo "all marketplace tests passed"

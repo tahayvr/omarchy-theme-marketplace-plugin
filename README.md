@@ -4,7 +4,7 @@ Browse the community themes listed on [themes.omarchy.org](https://themes.omarch
 
 ![Theme Marketplace](preview.png)
 
-A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, licence and listing date. Filter by dark or light, featured, new, installed or video wallpapers; sort by stars, newest or name; type anywhere to search by name, artist, tag, description or colour. A colour can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid.
+A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, licence and listing date. Filter by dark or light, featured, new, installed or video wallpapers; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or colour. A colour can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
 
 ## Install
 
@@ -61,13 +61,13 @@ A listed theme is a stranger's repository picked off a wall of previews, so the 
 
 ## Updating
 
-A marketplace theme stays on its validated commit until it is moved on. When the registry has validated a newer commit, the theme's pane shows an **Update** button (Ctrl+P). It only appears for themes the marketplace installed, and only moves them to a commit the marketplace validated; your own copies never get one. To update every marketplace theme at once:
+A marketplace theme stays on its validated commit until it is moved on. When the registry has validated a newer commit, the theme's pane shows an **Update** button (Ctrl+P). It only appears for themes the marketplace installed, and only moves them to a commit the marketplace validated; your own copies never get one. The bell in the toolbar counts the themes with an update waiting; click it to see them, with an **Update all** button that updates every marketplace theme at once, as does:
 
 ```bash
 bash ~/.config/omarchy/plugins/tahayvr.theme-marketplace/bin/theme-update
 ```
 
-`omarchy theme update` pulls each theme's branch, which a pinned theme deliberately is not on: it prints "You are not currently on a branch" for marketplace themes and leaves them as they are. That is expected; use the Update button or the command above for those.
+`omarchy theme update` pulls each theme's branch, which a pinned theme deliberately is not on: it prints "You are not currently on a branch" for marketplace themes and leaves them as they are. That is expected; use the Update buttons or the command above for those.
 
 ## What it runs
 
@@ -75,7 +75,7 @@ Everything runs as you, from the plugin's `bin/` folder or Omarchy's own command
 
 | Command | What for |
 | --- | --- |
-| `bin/theme-catalog` | Downloads and caches the catalog and previews from `https://cdn.themes.omarchy.org` (`curl`), in `~/.cache/tahayvr.theme-marketplace/`, refreshed every six hours or with Ctrl+R |
+| `bin/theme-catalog` | Downloads and caches the catalog and previews from `https://cdn.themes.omarchy.org` (`curl`), in `~/.cache/tahayvr.theme-marketplace/`, refreshed every six hours or with Ctrl+R. Also reads the public install counts behind Trending and Most installed from `https://themes.omarchy.org/api/metrics.json`, at most every five minutes |
 | `bin/theme-install <name>` | The install described above (`git`, `jq`, `omarchy-git-url-check`, `omarchy-theme-set`) |
 | `bin/theme-update [name]` | Moves marketplace themes to their newest validated commit (`git`, `jq`, `omarchy-theme-refresh`) |
 | `bin/theme-pinned` | Lists the themes installed from the marketplace |

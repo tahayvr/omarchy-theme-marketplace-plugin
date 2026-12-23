@@ -286,13 +286,11 @@ for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
 }
 assert(combos === 1280, 'one walk counts what each filter would leave, across every combination')
 
-// Single-pass query() matches filterThemes() + counts(), adds hueCounts & updatesCount,
+// Single-pass query() matches filterThemes() + counts(), adds updatesCount,
 // filters outdated themes, and honors curated collection order when sort is empty/'curated'.
 const qPair = Catalog.query(themes, { ...empty, collection: 'pair' }, ['beta'], today, '', collections, ['beta'])
 assertEqual(names(qPair.themes), 'beta alpha', 'query() keeps curated collection order when no explicit sort is given')
 assertEqual(qPair.updatesCount, 1, 'query() reports outdated count inside active filters')
-assertEqual(qPair.hueCounts.orange, 1, 'query() computes hueCounts')
-assertEqual(qPair.hueCounts.blue, 1, 'query() computes hueCounts for every hue')
 nodeAssert.deepStrictEqual(qPair.counts, Catalog.counts(themes, { ...empty, collection: 'pair' }, ['beta'], today, collections), 'query() counts match counts()')
 
 const qOutdated = Catalog.query(themes, { ...empty, outdated: true }, ['beta'], today, 'stars', collections, ['beta'])
@@ -349,5 +347,24 @@ assertEqual(archivedCatalog[0].installs, 0, 'applyMetrics does not mutate origin
 assertEqual(withMetrics[0].installs, 5, 'applyMetrics sets installs')
 assertEqual(names(Catalog.query(withMetrics, empty, [], today, 'trending', [], []).themes), 'one three two', 'query() sorts by trending (week -> month -> stars)')
 assertEqual(names(Catalog.query(withMetrics, empty, [], today, 'installs', [], []).themes), 'two three one', 'query() sorts by installs (total -> stars)')
+
+// What a failed action is reported as.
+assertEqual(Catalog.failureReason("Error: 'x' no longer has the commit.\n", "Cloning into '/a/b'...\n"), "'x' no longer has the commit.", 'the script\'s own error is the reason, not git\'s progress')
+assertEqual(Catalog.failureReason('', "Cloning into '/a/b'...\nfatal: no space left\n"), 'fatal: no space left', 'without one, the last thing said on stderr is')
+assertEqual(Catalog.failureReason('', "Cloning into '/a/b'...\n"), '', 'progress alone is no reason')
+assertEqual(Catalog.failureReason('Updating: a\n  could not fetch abc; left at def\n', ''), 'could not fetch abc; left at def', 'an update says why it stayed')
+assertEqual(Catalog.failureReason('Updating: a\n  already at the validated commit abc\nUpdating: b\n  could not fetch abc; left at def\nUpdating: c\n  1 -> 2\n', ''), 'b: could not fetch abc; left at def', 'and which theme, when there were several')
+
+// Labels made outside the QML have their translations too.
+for (const hue of Catalog.HUES) {
+  const asked = []
+  Catalog.hueLabel(hue, (key, english) => { asked.push(key); return english })
+  assertEqual(i18n[asked[0]], Catalog.hueLabel(hue), `the hue ${hue} is translatable`)
+}
+assertEqual(Catalog.hueLabel('beige'), 'beige', 'an unknown hue stands as it came')
+for (const sort of ['closest', 'curated', ...Catalog.availableSorts(true)]) {
+  Catalog.sortLabel(sort, (key, english) => { assertEqual(i18n[key], english, `the order ${sort} is translatable`); return english })
+}
+assertEqual(names(Catalog.query(themes, { ...empty, collection: 'pair' }, [], today, 'curated', collections, []).themes), 'beta alpha', 'a collection sorts in its curators\' order when asked by name')
 
 console.log(`ok - ${passed} catalog assertions`)

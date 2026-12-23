@@ -2,7 +2,8 @@ import QtQuick
 import qs.Commons
 import qs.Ui
 
-// Full-size 1200px preview lightbox overlay. Closed by Escape or clicking anywhere.
+// Full-size 1200px preview lightbox overlay. Closed by Escape, Enter,
+// Space or clicking anywhere.
 Item {
   id: lightbox
 
@@ -28,8 +29,12 @@ Item {
 
   MouseArea {
     anchors.fill: parent
+    // Hover and the wheel stop here: a tile under it would take the selection,
+    // and with it the picture being looked at.
+    hoverEnabled: true
     cursorShape: Qt.PointingHandCursor
     onClicked: lightbox.closed()
+    onWheel: function(wheel) { wheel.accepted = true }
   }
 
   Rectangle {

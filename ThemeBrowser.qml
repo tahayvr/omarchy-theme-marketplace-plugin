@@ -47,8 +47,15 @@ Item {
   // A colour search reads closest first until another order is picked; a new
   // colour puts it back.
   property bool byCloseness: true
-  readonly property string activeSort: searchColor && byCloseness ? "closest" : sort
-  readonly property var sortChoices: (searchColor ? ["closest"] : []).concat(ThemeCatalog.availableSorts(hasMetrics))
+  // A collection likewise reads in its curators' order until another is picked.
+  property bool byCuration: true
+  readonly property string openCollection: currentCollection ? currentCollection.slug : ""
+  onOpenCollectionChanged: byCuration = true
+  readonly property string activeSort: searchColor && byCloseness ? "closest"
+    : openCollection && byCuration ? "curated" : sort
+  readonly property var sortChoices: (searchColor ? ["closest"] : [])
+    .concat(openCollection ? ["curated"] : [])
+    .concat(ThemeCatalog.availableSorts(hasMetrics))
   property bool sortMenuOpen: false
   property int sortHighlightIndex: 0
   property bool lightboxOpen: false
@@ -110,8 +117,8 @@ Item {
   // The curators' collections that are in season, from the same catalog.
   property var collections: []
   property var collectionCounts: ({})
-  property var hueCounts: ({})
-  property int updatesCount: 0
+  // Showing the themes with an update waiting, which the bell opens.
+  readonly property bool updatesView: filters.outdated === true
   readonly property var currentCollection: ThemeCatalog.collectionBySlug(collections, filters.collection)
   // The colour the search asks for, "#rrggbb", when it asks for one.
   readonly property string searchColor: ThemeCatalog.searchColor(filters.search)
@@ -129,14 +136,14 @@ Item {
   // one and not one waiting for an update. A catalog that has since listed
   // another commit, or a pin that has since moved, is judged afresh.
   property var settledCommits: ({})
-  property var settling: null
+  property var settling: []
   // Every theme folder there is, the marketplace's and the user's own alike. A
   // folder without the marketplace's marker is the user's own copy: it can be
   // used, but the browser never installs over it or removes it.
   property var localNames: []
   property var localSet: ({})
   property string newCutoff: ThemeCatalog.newCutoff()
-  readonly property string themesDir: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/themes"
+  readonly property string themesDir: Quickshell.env("HOME") + "/.config/omarchy/themes"
   // How many themes each filter would leave, shown beside it.
   property var counts: ({})
   // Mutated in place as tiles arrive one line at a time; bindings depend on the
@@ -159,12 +166,15 @@ Item {
   property string busyKind: ""
   property string busyTitle: ""
   property string busyListed: ""
+  // What "Update all" set out to move: each theme, its listing and its pin.
+  property var busyUpdates: []
+  property string actionStdout: ""
   property string actionStderr: ""
 
   // The theme in use, as omarchy-theme-set records it. Watched rather than
   // asked for, so a switch made from here or anywhere else shows at once.
   property Commons.WatchedFile activeThemeFile: Commons.WatchedFile {
-    path: (Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")) + "/omarchy/current/theme.name"
+    path: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme.name"
   }
   readonly property string activeName: String(activeThemeFile.text || "").trim()
 
@@ -183,7 +193,8 @@ Item {
   readonly property int innerRadius: Math.max(2, cornerRadius - 2)
   property string fontFamily: Style.font.menuFamily
 
-  // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video.
+  // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video,
+  // download, bell.
   readonly property string glyphShuffle: "\uf074"
   readonly property string glyphSearch: ""
   readonly property string glyphRefresh: ""
@@ -191,6 +202,8 @@ Item {
   readonly property string glyphStar: ""
   readonly property string glyphCheck: ""
   readonly property string glyphVideo: "\uf03d"
+  readonly property string glyphInstalls: "\uf019"
+  readonly property string glyphBell: "\uf0f3"
 
   property int contentMargin: Style.spacing.panelPadding
   property int contentSpacing: Style.spacing.xxl
@@ -270,6 +283,7 @@ Item {
     }
 
     root.opened = true
+    if (root.hasMetrics && !root.userPickedSort) root.sort = "trending"
     root.filters = ThemeCatalog.filtersFromPayload(payload)
     root.selectedIndex = 0
     root.sortMenuOpen = false
@@ -280,6 +294,12 @@ Item {
     root.lastPointerY = -1
     root.loadError = ""
     root.newCutoff = ThemeCatalog.newCutoff()
+    // Put what is already loaded in this opening's order first, so it starts at
+    // the top rather than wherever the last one's first theme now sits.
+    if (root.themes.length > 0) {
+      root.rebuild()
+      root.selectedIndex = 0
+    }
     root.refresh(payload.refresh === true)
     Qt.callLater(function() { searchInput.forceActiveFocus() })
   }
@@ -359,16 +379,24 @@ Item {
     root.requestTiles()
   }
 
+  // The counts come over the network and land after the cached catalog is on
+  // screen. A grid still at its top is put in the new order and stays at the
+  // top; one the reader has already moved in keeps its order until next time.
   function loadMetrics(raw) {
     var parsed = ThemeCatalog.parseMetrics(raw)
+    var untouched = root.selectedIndex === 0 && grid.contentY <= grid.originY
+      && !root.lightboxOpen && !root.confirmingRemove && !root.sortMenuOpen && !root.busyName
     root.metricsMap = parsed.themes
     root.hasMetrics = parsed.hasData
-    if (parsed.hasData && !root.userPickedSort) {
+    if (parsed.hasData && !root.userPickedSort && (untouched || root.themes.length === 0))
       root.sort = "trending"
-    }
-    if (root.themes.length > 0) {
-      root.themes = ThemeCatalog.applyMetrics(root.themes, root.metricsMap)
-      root.rebuild()
+    if (root.themes.length === 0) return
+
+    root.themes = ThemeCatalog.applyMetrics(root.themes, root.metricsMap)
+    root.rebuild()
+    if (untouched && root.selectedIndex !== 0) {
+      root.selectedIndex = 0
+      root.scrollToSelection()
     }
   }
 
@@ -454,8 +482,6 @@ Item {
     root.filtered = res.themes
     root.collectionCounts = res.counts.collections
     root.counts = res.counts
-    root.hueCounts = res.hueCounts
-    root.updatesCount = res.updatesCount
 
     // Keep the selection on the same theme when it survived the change.
     var index = 0
@@ -589,7 +615,7 @@ Item {
   // Label/value pairs for the facts under the actions.
   function detailRows(theme) {
     var style = theme.mode === "light" ? strings.t("filterLight") : strings.t("filterDark")
-    if (theme.hue) style += " · " + theme.hue
+    if (theme.hue) style += " · " + ThemeCatalog.hueLabel(theme.hue, root.tr)
 
     var wallpapers = strings.t("none")
     if (theme.backgroundCount > 0) {
@@ -614,8 +640,6 @@ Item {
       rows.push({ label: strings.t("detailMotion"), value: motion.join(" · ") })
 
     rows.push({ label: strings.t("detailLicence"), value: theme.license || strings.t("licenceNotStated") })
-    if (theme.installs > 0)
-      rows.push({ label: strings.t("detailInstalls"), value: I18n.formatNumber(theme.installs) })
     rows.push({ label: strings.t("detailListed"), value: root.listedDate(theme.addedAt) || "—" })
     return rows
   }
@@ -693,26 +717,21 @@ Item {
     root.scrollToSelection()
   }
 
-  function setHue(hue) {
-    var filters = {}
-    for (var key in root.filters) filters[key] = root.filters[key]
-    filters.hue = filters.hue === hue ? "" : hue
+  // The bell opens the themes with an update waiting, and all of them, so the
+  // other filters are put away; again, and the whole catalog is back.
+  function toggleUpdates() {
+    var filters = ThemeCatalog.emptyFilters()
+    filters.outdated = !root.updatesView
     root.filters = filters
+    root.sortMenuOpen = false
     root.rebuild()
-    root.scrollToSelection()
-  }
-
-  function toggleOutdated() {
-    var filters = {}
-    for (var key in root.filters) filters[key] = root.filters[key]
-    filters.outdated = filters.outdated !== true
-    root.filters = filters
-    root.rebuild()
+    root.selectedIndex = 0
     root.scrollToSelection()
   }
 
   function cycleCollection(delta) {
-    if (root.collections.length === 0) return
+    // The updates view has no collections to step through.
+    if (root.collections.length === 0 || root.updatesView) return
     root.setCollection(ThemeCatalog.nextCollection(root.collections, root.filters.collection, delta))
   }
 
@@ -745,11 +764,15 @@ Item {
 
   function pickSort(key) {
     root.sortMenuOpen = false
-    root.userPickedSort = true
     if (key === "closest") {
       root.byCloseness = true
+    } else if (key === "curated") {
+      root.byCloseness = false
+      root.byCuration = true
     } else {
       root.byCloseness = false
+      root.byCuration = false
+      root.userPickedSort = true
       root.sort = key
     }
     root.rebuild()
@@ -801,6 +824,7 @@ Item {
     root.busyTitle = root.current.title
     root.busyListed = root.current.commit
     root.busyKind = kind
+    root.actionStdout = ""
     root.actionStderr = ""
     root.statusMessage = ""
     actionProc.command = commands[kind].concat([root.current.name])
@@ -814,6 +838,9 @@ Item {
     root.busyTitle = strings.t("updateAll")
     root.busyListed = ""
     root.busyKind = "updateAll"
+    root.busyUpdates = root.themes.filter(function(theme) { return root.outdatedSet[theme.name] === true })
+      .map(function(theme) { return { name: theme.name, listed: theme.commit, was: root.installedCommits[theme.name] } })
+    root.actionStdout = ""
     root.actionStderr = ""
     root.statusMessage = ""
     actionProc.command = root.script("theme-update")
@@ -831,11 +858,17 @@ Item {
 
   // The pin is only known once the markers are read again, so the listing the
   // action started from waits here for it.
-  function noteSettled(name, pinned) {
+  // When some of an "Update all" failed, only the pins that moved are settled.
+  function noteSettled(commits) {
     var settled = {}
     for (var key in root.settledCommits) settled[key] = root.settledCommits[key]
-    settled[name] = { listed: root.settling.listed, pinned: pinned }
-    root.settling = null
+    for (var i = 0; i < root.settling.length; i++) {
+      var item = root.settling[i]
+      var pinned = commits[item.name] || ""
+      if (item.onlyIfMoved && pinned === item.was) continue
+      settled[item.name] = { listed: item.listed, pinned: pinned }
+    }
+    root.settling = []
     root.settledCommits = settled
   }
 
@@ -844,18 +877,27 @@ Item {
     var title = root.busyTitle
     var name = root.busyName
     var listed = root.busyListed
-    var errLine = String(root.actionStderr || "").trim().split("\n")[0] || ""
+    var updates = root.busyUpdates
+    var reason = exitCode === 0 ? "" : ThemeCatalog.failureReason(root.actionStdout, root.actionStderr)
 
     root.busyName = ""
     root.busyListed = ""
     root.busyKind = ""
     root.busyTitle = ""
+    root.busyUpdates = []
+    root.actionStdout = ""
     root.actionStderr = ""
+    if (kind === "updateAll") {
+      root.settling = updates.map(function(item) {
+        return { name: item.name, listed: item.listed, was: item.was, onlyIfMoved: exitCode !== 0 }
+      })
+    } else if (exitCode === 0 && (kind === "install" || kind === "update")) {
+      root.settling = [{ name: name, listed: listed }]
+    }
     installedProc.running = true
     localProc.running = true
 
     if (exitCode === 0) {
-      if (kind === "install" || kind === "update") root.settling = { name: name, listed: listed }
       if (kind === "install") root.showStatus(strings.t("installedStatus").arg(title))
       else if (kind === "update") root.showStatus(strings.t("updatedStatus").arg(title))
       else if (kind === "updateAll") root.showStatus(strings.t("updateAllStatus"))
@@ -868,7 +910,7 @@ Item {
     else if (kind === "updateAll") base = strings.t("updateAllFailed")
     else if (kind === "use") base = strings.t("useFailed").arg(title)
     else base = strings.t("removeFailed").arg(title)
-    root.showStatus(errLine ? base + " · " + errLine : base)
+    root.showStatus(reason ? base + " · " + reason : base)
   }
 
   function openThemePage() {
@@ -881,6 +923,7 @@ Item {
     root.confirmingRemove = false
     detailFlick.contentY = 0
     if (root.current) root.requestPreview(root.current)
+    else root.lightboxOpen = false
   }
 
   Process {
@@ -939,7 +982,7 @@ Item {
         }
         root.installedNames = names
         root.installedCommits = commits
-        if (root.settling) root.noteSettled(root.settling.name, commits[root.settling.name] || "")
+        if (root.settling.length > 0) root.noteSettled(commits)
         if (root.themes.length > 0) root.scheduleRebuild()
       }
     }
@@ -951,6 +994,10 @@ Item {
   Process {
     id: actionProc
     environment: ({ GIT_TERMINAL_PROMPT: "0" })
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.actionStdout = String(text || "")
+    }
     stderr: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.actionStderr = String(text || "")
@@ -1022,6 +1069,14 @@ Item {
         // this leaves unaccepted is typed into the search.
         Keys.priority: Keys.BeforeItem
         Keys.onPressed: function(event) {
+          // The enlarged preview covers the grid, so no key acts on what is
+          // under it: Escape, Enter and Space put it away, the rest do nothing.
+          if (root.lightboxOpen) {
+            if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return
+                || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) root.lightboxOpen = false
+            event.accepted = true
+            return
+          }
           // Plain keys type into the search; Alt is what the toggles get.
           if (event.modifiers & Qt.AltModifier) {
             var slot = event.key - Qt.Key_1
@@ -1034,11 +1089,10 @@ Item {
           } else if (root.sortMenuOpen && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter)) {
             root.pickSort(root.sortChoices[root.sortHighlightIndex])
           } else if (event.key === Qt.Key_Escape) {
-            if (root.lightboxOpen) root.lightboxOpen = false
-            else if (root.sortMenuOpen) root.sortMenuOpen = false
+            if (root.sortMenuOpen) root.sortMenuOpen = false
             else if (root.confirmingRemove) root.confirmingRemove = false
             else if (root.filters.search) root.setSearch("")
-            else if (ThemeCatalog.activeCount(root.filters) > 0 || root.filters.outdated === true) root.clearFilters()
+            else if (ThemeCatalog.activeCount(root.filters) > 0 || root.updatesView) root.clearFilters()
             else root.dismiss()
           } else if (event.key === Qt.Key_Tab) {
             root.cycleCollection(1)
@@ -1291,23 +1345,6 @@ Item {
               }
             }
 
-            Chip {
-              visible: root.updatesCount > 0 || root.filters.outdated === true
-              height: root.controlHeight
-              label: strings.t("filterUpdates")
-              count: root.compact ? undefined : root.updatesCount
-              active: root.filters.outdated === true
-              onPicked: root.toggleOutdated()
-            }
-
-            Chip {
-              visible: root.outdatedNames.length > 0
-              height: root.controlHeight
-              label: strings.t("updateAll")
-              tip: strings.t("tipUpdateAll")
-              onPicked: root.runUpdateAll()
-            }
-
             // The orders drop down under it; Ctrl+S steps through them.
             Chip {
               id: sortChip
@@ -1322,6 +1359,14 @@ Item {
                 root.sortHighlightIndex = Math.max(0, root.sortChoices.indexOf(root.activeSort))
                 root.sortMenuOpen = !root.sortMenuOpen
               }
+            }
+
+            IconButton {
+              glyph: root.glyphBell
+              badge: root.outdatedNames.length
+              active: root.updatesView
+              tip: root.updatesView ? strings.t("tipUpdatesClose") : strings.t("tipUpdates")
+              onPicked: root.toggleUpdates()
             }
 
             IconButton {
@@ -1350,15 +1395,47 @@ Item {
           color: root.hairline
         }
 
-        // ------------------------------------------------- collections + hues
+        // ------------------------------------------------- -------- collections
         Item {
           id: collectionBar
           width: parent.width
           height: root.controlHeight
-          visible: root.collections.length > 0 || root.themes.length > 0
+          visible: root.collections.length > 0 || root.updatesView
+
+          // The updates view puts what can be done there in this row instead.
+          Row {
+            visible: root.updatesView
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.spacing.xl
+
+            Chip {
+              visible: root.outdatedNames.length > 0
+              height: root.controlHeight
+              label: root.busyKind === "updateAll" ? strings.t("updating") : strings.t("updateAll")
+              tip: strings.t("tipUpdateAll")
+              active: true
+              enabled: root.busyName === ""
+              opacity: enabled ? 1 : 0.6
+              onPicked: root.runUpdateAll()
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              anchors.verticalCenter: parent.verticalCenter
+              // With none left, the empty grid says so.
+              visible: root.outdatedNames.length > 0
+              text: strings.tn("updatesAvailable", root.outdatedNames.length).arg(I18n.formatNumber(root.outdatedNames.length))
+              color: root.foreground
+              opacity: 0.6
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+          }
 
           Flickable {
             id: collectionFlick
+            visible: !root.updatesView
             anchors.left: parent.left
             anchors.right: collectionDesc.visible ? collectionDesc.left : parent.right
             anchors.rightMargin: collectionDesc.visible ? Style.spacing.xxl : 0
@@ -1369,6 +1446,18 @@ Item {
             flickableDirection: Flickable.HorizontalFlick
             boundsBehavior: Flickable.StopAtBounds
             clip: true
+
+            // A plain wheel moves the row sideways when it is wider than its room.
+            WheelHandler {
+              acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+              target: null
+              onWheel: function(event) {
+                var room = Math.max(0, collectionFlick.contentWidth - collectionFlick.width)
+                var delta = event.pixelDelta.x || event.pixelDelta.y
+                  || (event.angleDelta.x || event.angleDelta.y) / 120 * Style.space(90)
+                collectionFlick.contentX = Math.max(0, Math.min(room, collectionFlick.contentX - delta))
+              }
+            }
 
             Row {
               id: collectionChips
@@ -1399,29 +1488,6 @@ Item {
                   onPicked: root.setCollection(modelData.slug)
                 }
               }
-
-              Rectangle {
-                visible: root.collections.length > 0 && root.themes.length > 0
-                width: 1
-                height: Math.round(root.controlHeight * 0.55)
-                anchors.verticalCenter: parent.verticalCenter
-                color: root.hairline
-              }
-
-              Repeater {
-                model: ThemeCatalog.HUES
-
-                Chip {
-                  required property string modelData
-
-                  height: root.controlHeight
-                  swatchColor: ThemeCatalog.HUE_SWATCHES[modelData] || ""
-                  label: modelData.charAt(0).toUpperCase() + modelData.slice(1)
-                  count: root.compact ? undefined : root.hueCounts[modelData]
-                  active: root.filters.hue === modelData
-                  onPicked: root.setHue(modelData)
-                }
-              }
             }
           }
 
@@ -1429,8 +1495,10 @@ Item {
           Text {
             id: collectionDesc
             textFormat: Text.PlainText
-            visible: text !== ""
-            width: Math.min(implicitWidth, Math.round(parent.width * 0.28))
+            // The chips come first; the words take what room is left, if any.
+            readonly property real room: parent.width - collectionChips.width - Style.spacing.xxl
+            visible: text !== "" && room >= Style.space(140)
+            width: Math.min(implicitWidth, Math.round(parent.width * 0.28), Math.max(0, room))
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
             horizontalAlignment: Text.AlignRight
@@ -1626,6 +1694,7 @@ Item {
                 horizontalAlignment: Text.AlignHCenter
                 text: root.loading ? strings.t("loading")
                   : root.loadError ? root.loadError
+                  : root.updatesView && root.outdatedNames.length === 0 ? strings.t("noUpdates")
                   : strings.t("noMatches")
                 color: root.foreground
                 opacity: 0.8
@@ -1638,6 +1707,7 @@ Item {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 visible: !root.loading && !root.loadError
+                  && !(root.updatesView && root.outdatedNames.length === 0)
                 text: strings.t("emptyHint")
                 color: root.foreground
                 opacity: 0.55
@@ -1733,24 +1803,17 @@ Item {
                     id: starRow
                     anchors.right: parent.right
                     anchors.verticalCenter: detailTitle.verticalCenter
-                    spacing: Style.spacing.sm
-                    visible: root.current !== null && root.current.stars > 0
+                    spacing: Style.spacing.lg
 
-                    Text {
-                      textFormat: Text.PlainText
-                      text: root.glyphStar
-                      color: root.accent
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.body
+                    Tally {
+                      glyph: root.glyphStar
+                      count: root.current ? root.current.stars : 0
                     }
 
-                    Text {
-                      textFormat: Text.PlainText
-                      text: root.current ? I18n.formatNumber(root.current.stars) : ""
-                      color: root.foreground
-                      opacity: 0.8
-                      font.family: root.fontFamily
-                      font.pixelSize: Style.font.body
+                    Tally {
+                      glyph: root.glyphInstalls
+                      count: root.current ? root.current.installs : 0
+                      tip: strings.t("detailInstalls")
                     }
                   }
                 }
@@ -2131,7 +2194,6 @@ Item {
     id: chip
 
     property string glyph: ""
-    property string swatchColor: ""
     property string label: ""
     property var count: undefined
     property bool active: false
@@ -2149,15 +2211,6 @@ Item {
       id: chipRow
       anchors.centerIn: parent
       spacing: Style.spacing.sm
-
-      Rectangle {
-        visible: chip.swatchColor !== ""
-        anchors.verticalCenter: parent.verticalCenter
-        width: Style.space(8)
-        height: Style.space(8)
-        radius: width / 2
-        color: chip.swatchColor || "transparent"
-      }
 
       Text {
         textFormat: Text.PlainText
@@ -2200,19 +2253,80 @@ Item {
     }
   }
 
+  // A count beside a theme's name, after the glyph that says what it counts;
+  // not there when there is nothing to count.
+  component Tally: Row {
+    id: tally
+
+    property string glyph: ""
+    property int count: 0
+    property string tip: ""
+
+    visible: count > 0
+    spacing: Style.spacing.sm
+
+    HoverHandler {
+      onHoveredChanged: root.hoverTip(tally, tally.tip, hovered)
+    }
+
+    Text {
+      textFormat: Text.PlainText
+      text: tally.glyph
+      color: root.accent
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.body
+    }
+
+    Text {
+      textFormat: Text.PlainText
+      text: I18n.formatNumber(tally.count)
+      color: root.foreground
+      opacity: 0.8
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.body
+    }
+  }
+
   component IconButton: Rectangle {
     id: iconButton
 
     property string glyph: ""
     property string tip: ""
+    property bool active: false
+    // A number over the corner, there while it is more than none.
+    property int badge: 0
     signal picked()
 
     width: root.controlHeight
     height: root.controlHeight
     radius: root.innerRadius
-    color: iconMouse.containsMouse ? root.selectedBackground : "transparent"
+    color: active ? Util.alpha(root.accent, 0.16) : iconMouse.containsMouse ? root.selectedBackground : "transparent"
     border.width: 1
-    border.color: root.hairline
+    border.color: active ? Util.alpha(root.accent, 0.7) : root.hairline
+
+    Rectangle {
+      visible: iconButton.badge > 0
+      z: 1
+      anchors.horizontalCenter: parent.right
+      anchors.horizontalCenterOffset: -Style.spacing.xs
+      anchors.verticalCenter: parent.top
+      anchors.verticalCenterOffset: Style.spacing.xs
+      height: Style.font.caption + Style.spacing.xs * 2
+      width: Math.max(height, badgeText.implicitWidth + Style.spacing.sm * 2)
+      radius: height / 2
+      color: root.accent
+
+      Text {
+        id: badgeText
+        textFormat: Text.PlainText
+        anchors.centerIn: parent
+        text: iconButton.badge > 99 ? "99+" : I18n.formatNumber(iconButton.badge) // i18n: ignore
+        color: root.background
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+      }
+    }
 
     Text {
       textFormat: Text.PlainText

@@ -134,7 +134,7 @@ update_pinned() {
 only="${1:-}"
 mapfile -t themes < <(bash "$BIN_DIR/theme-pinned")
 
-THEME_NAME_PATH="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme.name"
+THEME_NAME_PATH="$HOME/.local/state/omarchy/current/theme.name"
 moved=()
 status=0
 found=0

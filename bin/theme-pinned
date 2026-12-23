@@ -16,7 +16,8 @@
 set -uo pipefail
 
 BIN_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-THEMES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes"
+# Where omarchy-theme-set and omarchy-theme-remove look, whatever XDG_CONFIG_HOME says.
+THEMES_DIR="$HOME/.config/omarchy/themes"
 
 shopt -s nullglob
 
@@ -42,10 +43,27 @@ for theme in "$THEMES_DIR"/*; do
   status=0
 done
 
+# One jq reads every marker, but it stops at the first that does not parse. A
+# damaged marker must only cost its own theme, so then each is read alone.
+read_markers() {
+  local filter="$1"
+  local marker
+  local out
+
+  if out=$(jq -r "$filter" "${markers[@]}" 2>/dev/null); then
+    [[ -z $out ]] || printf '%s\n' "$out"
+    return 0
+  fi
+
+  for marker in "${markers[@]}"; do
+    jq -r "$filter" "$marker"
+  done
+}
+
 if (( status == 0 )); then
   case "$mode" in
-  names) jq -r '.name // empty' "${markers[@]}" ;;
-  commits) jq -r 'select(.name) | "\(.name)\t\(.commit // "")"' "${markers[@]}" ;;
+  names) read_markers '.name // empty' ;;
+  commits) read_markers 'select(.name) | "\(.name)\t\(.commit // "")"' ;;
   *) printf '%s\n' "${dirs[@]}" ;;
   esac
 fi

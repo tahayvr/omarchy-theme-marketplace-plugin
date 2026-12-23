@@ -9,11 +9,6 @@ var NEW_WINDOW_DAYS = 14
 var THEME_NAME = /^[a-z0-9_][a-z0-9._+-]*$/
 
 var HUES = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"]
-var HUE_SWATCHES = {
-  red: "#f7768e", orange: "#ff9e64", yellow: "#e0af68", green: "#9ece6a",
-  teal: "#2ac3de", blue: "#7aa2f7", purple: "#bb9af7", pink: "#f5bde6",
-  gray: "#9099b2"
-}
 
 // Independent toggles, mirroring the flags omarchy-theme-browse takes. Dark and
 // light contradict, so turning one on turns the other off.
@@ -42,6 +37,15 @@ function toggleLabel(key, tr) {
   if (key === "installed") return t("installed", "Installed")
   if (key === "video") return t("filterVideo", "Video")
   return key
+}
+
+// A hue as the reader's language names it; one the list does not know stands as
+// the catalog wrote it.
+function hueLabel(hue, tr) {
+  var name = String(hue || "")
+  if (HUES.indexOf(name) === -1) return name
+  var english = name.charAt(0).toUpperCase() + name.slice(1)
+  return translator(tr)("hue" + english, english)
 }
 
 function emptyFilters() {
@@ -443,6 +447,7 @@ function sortLabel(sort, tr) {
   if (sort === "newest") return t("sortNewest", "Newest")
   if (sort === "name") return t("sortName", "A\u2013Z")
   if (sort === "closest") return t("sortClosest", "Closest colour")
+  if (sort === "curated") return t("sortCurated", "Curators' order")
   return t("sortStars", "Most starred")
 }
 
@@ -616,8 +621,43 @@ function humanBytes(bytes, fmt) {
   return (mb < 10 ? number(mb, 1) : number(Math.round(mb), 0)) + " MB"
 }
 
+// Why an action failed, in one line. The scripts say it on stdout, as "Error:"
+// or as an indented line under "Updating: <theme>"; git's progress is on stderr
+// and is no reason. A command that says neither is taken at its last word.
+function failureReason(stdout, stderr) {
+  var out = String(stdout || "").split("\n")
+  var err = String(stderr || "").split("\n")
+  var lines = out.concat(err)
+  var updating = ""
+  var updates = 0
+  var reason = ""
+  var i, m
+
+  for (i = 0; i < lines.length; i++) {
+    m = /^Error:\s*(.+)$/.exec(lines[i])
+    if (m) return m[1].trim()
+  }
+
+  for (i = 0; i < out.length; i++) {
+    m = /^Updating: (.+)$/.exec(out[i])
+    if (m) {
+      updates++
+      if (!reason) updating = m[1].trim()
+    } else if (!reason && /^\s+(could not|the marketplace lists) /.test(out[i])) {
+      reason = out[i].trim()
+    }
+  }
+  if (reason) return updates > 1 ? updating + ": " + reason : reason
+
+  for (i = err.length - 1; i >= 0; i--) {
+    var line = err[i].trim()
+    if (line && line.indexOf("Cloning into ") !== 0) return line
+  }
+  return ""
+}
+
 // Single-pass query used by the QML browser: computes filtered & sorted themes,
-// toggle/collection counts, per-hue counts, and outdated/update count in one walk.
+// toggle/collection counts, and outdated/update count in one walk.
 function query(themes, filters, installedNames, today, sort, collections, outdatedNames) {
   var q = parseSearch(filters.search)
   var lab = q.color ? toLab(q.color) : null
@@ -630,14 +670,12 @@ function query(themes, filters, installedNames, today, sort, collections, outdat
   var members = null
   var distances = {}
   var countsOut = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, collections: { "": 0 } }
-  var hueCounts = {}
   var updatesCount = 0
   var out = []
   var list = installedNames || []
   var outList = outdatedNames || []
   var i, j
 
-  for (i = 0; i < HUES.length; i++) hueCounts[HUES[i]] = 0
   for (i = 0; i < list.length; i++) installed[list[i]] = true
   for (i = 0; i < outList.length; i++) outdated[outList[i]] = true
   for (i = 0; i < offered.length; i++) {
@@ -682,10 +720,6 @@ function query(themes, filters, installedNames, today, sort, collections, outdat
       updatesCount++
     }
 
-    if (modeOk && featOk && freshOk && instOk && collOk && videoOk && updOk && t.hue && hueCounts[t.hue] !== undefined) {
-      hueCounts[t.hue]++
-    }
-
     if (hueOk && updOk) {
       if (modeOk && featOk && freshOk && instOk && collOk && t.hasVideo === true) countsOut.video++
       if (videoOk) {
@@ -717,19 +751,20 @@ function query(themes, filters, installedNames, today, sort, collections, outdat
     out.sort(compareFor(sort))
   }
 
-  return { themes: out, counts: countsOut, hueCounts: hueCounts, updatesCount: updatesCount }
+  return { themes: out, counts: countsOut, updatesCount: updatesCount }
 }
 
 if (typeof module !== "undefined") {
   module.exports = {
     NEW_WINDOW_DAYS: NEW_WINDOW_DAYS,
     HUES: HUES,
-    HUE_SWATCHES: HUE_SWATCHES,
     TOGGLES: TOGGLES,
     SORTS: SORTS,
     METRIC_SORTS: METRIC_SORTS,
     availableSorts: availableSorts,
     toggleLabel: toggleLabel,
+    hueLabel: hueLabel,
+    failureReason: failureReason,
     nextSort: nextSort,
     sortLabel: sortLabel,
     parseMetrics: parseMetrics,

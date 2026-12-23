@@ -15,7 +15,8 @@
 set -uo pipefail
 
 BIN_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-THEMES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/themes"
+# Where omarchy-theme-set and omarchy-theme-remove look, whatever XDG_CONFIG_HOME says.
+THEMES_DIR="$HOME/.config/omarchy/themes"
 
 # The name is joined into a path that is about to be replaced, and then names a
 # directory the rest of Omarchy passes around by name. So it is held to the
