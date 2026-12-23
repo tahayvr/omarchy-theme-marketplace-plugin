@@ -2097,19 +2097,20 @@ Item {
                   }
                 }
 
-                Row {
+                Item {
                   id: artistRow
                   width: parent.width
+                  height: Math.max(artistName.implicitHeight, followChip.visible ? followChip.height : 0)
                   visible: artistName.text !== ""
-                  spacing: Style.spacing.lg
 
                   // A click shows everything else this artist has listed.
                   Text {
                     id: artistName
                     textFormat: Text.PlainText
+                    anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(implicitWidth, artistRow.width
-                      - (followChip.visible ? followChip.width + artistRow.spacing : 0))
+                      - (followChip.visible ? followChip.width + Style.spacing.lg : 0))
                     text: root.current && root.current.artist ? strings.t("byArtist").arg(root.current.artist) : ""
                     color: artistMouse.containsMouse ? root.accent : root.foreground
                     opacity: artistMouse.containsMouse ? 1 : 0.6
@@ -2128,14 +2129,16 @@ Item {
                     }
                   }
 
+                  // Under the star and install counts.
                   Chip {
                     id: followChip
+                    anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     visible: !!root.current && Library.login(root.current.artist) !== ""
                     height: Style.font.bodySmall + Style.spacing.sm * 2 + Style.spacing.xs
                     active: root.isFollowed(root.current)
                     label: active ? strings.t("following") : strings.t("follow")
-                    tip: active ? strings.t("tipUnfollow") : strings.t("tipFollow")
+                    tip: (active ? strings.t("tipUnfollow") : strings.t("tipFollow")).arg(root.current ? root.current.artist : "")
                     onPicked: root.toggleFollow()
                   }
                 }

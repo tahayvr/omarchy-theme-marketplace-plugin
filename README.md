@@ -53,7 +53,7 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 
 ## Bookmarks and following
 
-The bookmark beside a theme's name saves it for later without installing it. **Follow** beside an artist's name keeps track of everything they publish. The bookmark and person icons in the toolbar show just those themes, and work together with the search, the collections and the other filters.
+The bookmark beside a theme's name saves it for later without installing it. **Follow** on the artist's line keeps track of everything they publish. The bookmark and person icons in the toolbar show just those themes, and work together with the search, the collections and the other filters.
 
 **Release alerts** are off until you turn them on, from the Following view or with Ctrl+N. While they are on, the plugin checks the catalog when the shell starts and every six hours after, even with the marketplace closed, and sends one Omarchy notification when artists you follow have published new themes; click it to see them. Themes an artist had already listed when you followed them, and updates to a theme, are not announced. When the registry cannot be reached the check is tried again within the hour. Unfollowing the last artist turns alerts off.
 
