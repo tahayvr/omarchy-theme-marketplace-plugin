@@ -1,7 +1,8 @@
 #!/bin/bash
 
-# Prints the path of a theme's marketplace marker, and exits nonzero when the
-# theme was not installed from the marketplace:
+# Prints "<name><TAB><commit>" for a theme installed from the marketplace, and
+# exits nonzero for one that was not. A marker that cannot be read still marks
+# the theme, and prints nothing:
 #
 #   theme-marker <theme-dir>
 #
@@ -14,6 +15,12 @@
 # believed only when the clone's `.git/info/exclude` names it, a line the old
 # install wrote and no repository can ship; one that merely came with the
 # checkout is left alone and marks nothing.
+#
+# The marker holds the validated commit and nothing else, as Omarchy's own
+# marketplace writes it, and the theme is listed under its folder's name. It
+# used to be JSON that named both, which Omarchy takes for the user's own copy
+# and will not update, so one of those is rewritten here. Only a folder renamed
+# since the install keeps the JSON: that is where its listed name is.
 
 set -uo pipefail
 
@@ -29,4 +36,25 @@ if [[ ! -f $marker && -f $legacy && ! -L $legacy ]] &&
 fi
 
 [[ -f $marker && ! -L $marker ]] || exit 1
-echo "$marker"
+
+looks_like_a_commit() {
+  (LC_ALL=C; [[ $1 =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]])
+}
+
+name=$(basename "$theme")
+commit=$(<"$marker")
+
+if ! looks_like_a_commit "$commit"; then
+  IFS=$'\t' read -r listed commit < <(jq -r 'select(.name) | "\(.name)\t\(.commit // "")"' "$marker" 2>/dev/null)
+  [[ -n ${listed:-} ]] || exit 0
+
+  if [[ $listed == "$name" ]] && looks_like_a_commit "$commit"; then
+    # Moved into place whole, so a rewrite cut short leaves the old marker.
+    if ! { printf '%s\n' "$commit" >"$marker.new" && mv -f "$marker.new" "$marker"; } 2>/dev/null; then
+      rm -f "$marker.new"
+    fi
+  fi
+  name="$listed"
+fi
+
+printf '%s\t%s\n' "$name" "$commit"
