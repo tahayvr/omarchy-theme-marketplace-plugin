@@ -223,8 +223,7 @@ install_theme alpha >/dev/null
 assert_contains "installing a listed theme applies it" "$(calls)" "theme-set alpha"
 assert_equal "the working tree is the validated commit" \
   "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
-assert_equal "the marker records the commit" "$(jq -r .commit "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
-assert_equal "the marker records the listed name" "$(jq -r .name "$THEMES/alpha/.git/omarchy-marketplace")" "alpha"
+assert_equal "the marker records the commit" "$(cat "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
 assert_equal "the marker does not dirty the clone" "$(git -C "$THEMES/alpha" status --porcelain)" ""
 
 (cd "$THEMES/alpha" && for file in colors.toml preview.png backgrounds/one.jpg backgrounds/intros/one.mp4 backgrounds/loops/one.mp4; do
@@ -396,19 +395,54 @@ assert_equal "a theme installed before the marker moved is still listed" \
   fail "and its marker is moved into the clone"
 pass "and its marker is moved into the clone"
 
+# Older versions wrote JSON, which Omarchy's own marketplace does not read.
+json_marker() {
+  jq -n --arg name "$1" --arg commit "$2" \
+    '{schema_version: 1, name: $name, repo: "x", commit: $commit, installed_at: "2026-10-01T00:00:00Z"}'
+}
+
+json_marker delta "${COMMITS[delta]}" >"$THEMES/delta/.git/omarchy-marketplace"
+assert_equal "a theme with an older JSON marker is still listed" \
+  "$(pinned --commits | grep delta)" "delta	${COMMITS[delta]}"
+assert_equal "and its marker becomes the commit alone" \
+  "$(cat "$THEMES/delta/.git/omarchy-marketplace")" "${COMMITS[delta]}"
+
+# A renamed folder no longer says what the theme is listed as; only its JSON does.
+mv "$THEMES/delta" "$THEMES/renamed"
+json_marker delta "$(git -C "${REPOS[delta]}" rev-parse HEAD~1)" >"$THEMES/renamed/.git/omarchy-marketplace"
+assert_equal "a renamed theme is listed by its listed name" "$(pinned --names | sort | tr '\n' ' ')" "alpha delta "
+update_themes delta >/dev/null 2>&1
+assert_equal "and updating it keeps that name" \
+  "$(jq -r '"\(.name) \(.commit)"' "$THEMES/renamed/.git/omarchy-marketplace")" "delta ${COMMITS[delta]}"
+mv "$THEMES/renamed" "$THEMES/delta"
+pinned >/dev/null
+
+# --- a theme Omarchy's own marketplace installed ----------------------------
+
+# It fetches the one commit by URL, so the clone has no origin.
+mkdir "$THEMES/beta"
+older=$(git -C "${REPOS[beta]}" rev-parse HEAD~1)
+git -C "$THEMES/beta" init --quiet
+git -C "$THEMES/beta" fetch --quiet --depth 1 -- "file://${REPOS[beta]}" "$older"
+git -C "$THEMES/beta" checkout --quiet --detach "$older"
+echo "$older" >"$THEMES/beta/.git/omarchy-marketplace"
+update_themes beta >/dev/null 2>&1
+assert_equal "a theme installed by Omarchy itself is updated too" \
+  "$(git -C "$THEMES/beta" rev-parse HEAD) $(cat "$THEMES/beta/.git/omarchy-marketplace")" "${COMMITS[beta]} ${COMMITS[beta]}"
+rm -rf "$THEMES/beta"
+
 # --- updating ---------------------------------------------------------------
 
 older=$(git -C "${REPOS[alpha]}" rev-parse HEAD~1)
 git -C "$THEMES/alpha" checkout --quiet --detach "$older"
-jq --arg c "$older" '.commit = $c' "$THEMES/alpha/.git/omarchy-marketplace" >"$TMP/m"
-mv "$TMP/m" "$THEMES/alpha/.git/omarchy-marketplace"
+echo "$older" >"$THEMES/alpha/.git/omarchy-marketplace"
 printf 'alpha' >"$HOME/.local/state/omarchy/current/theme.name"
 
 reset_calls
 output=$(update_themes 2>&1)
 assert_contains "an outdated pin moves forward" "$output" "${older:0:12} -> ${COMMITS[alpha]:0:12}"
 assert_equal "the working tree moved with it" "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
-assert_equal "the marker moved with it" "$(jq -r .commit "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
+assert_equal "the marker moved with it" "$(cat "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
 assert_contains "the theme in use is restaged" "$(calls)" "theme-refresh"
 [[ $output != *"Updating: gamma"* ]] || fail "a theme cloned from a URL is left to omarchy theme update"
 pass "a theme cloned from a URL is left to omarchy theme update"
@@ -446,7 +480,7 @@ assert_equal "nor does it when the registry cannot be asked" \
   "$(git -C "$THEMES/alpha" rev-parse HEAD)" "${COMMITS[alpha]}"
 assert_contains "and it says why it stayed" "$output" "left at ${COMMITS[alpha]:0:12}"
 assert_equal "the marker still records the newer commit" \
-  "$(jq -r .commit "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
+  "$(cat "$THEMES/alpha/.git/omarchy-marketplace")" "${COMMITS[alpha]}"
 mv "$TMP/alpha.json" "$CDN/v1/themes/alpha.json"
 forget_catalog
 

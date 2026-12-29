@@ -9,8 +9,8 @@
 # named whole and follows its branch, a listed theme is a stranger's repository
 # picked off a wall of previews. So only the files Omarchy reads are checked
 # out (theme-files), at the commit the marketplace's validator checked, and a
-# marker records where it came from so theme-update can move it to the next
-# validated commit.
+# marker records that commit so theme-update can move it to the next validated
+# one.
 
 set -uo pipefail
 
@@ -76,20 +76,16 @@ pin_theme() {
   git -C "$path" checkout --quiet --detach "$commit"
 }
 
-# Records where the theme came from so theme-update can move it to the next
-# validated commit rather than pull a branch it is deliberately not on. It
+# Records the validated commit so theme-update can move the theme to the next
+# one rather than pull a branch it is deliberately not on. The file is the one
+# Omarchy's own marketplace writes, so either can update the theme. It
 # lives in .git, where no repository can put a file of its own: one in the
 # working tree could be committed by any theme, URL-installed ones included.
 mark_theme() {
   local path="$1"
-  local name="$2"
-  local repo="$3"
-  local commit="$4"
+  local commit="$2"
 
-  jq -n --arg name "$name" --arg repo "$repo" --arg commit "$commit" \
-    --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{schema_version: 1, name: $name, repo: $repo, commit: $commit, installed_at: $at}' \
-    >"$path/.git/omarchy-marketplace"
+  printf '%s\n' "$commit" >"$path/.git/omarchy-marketplace"
 }
 
 install_from_catalog() {
@@ -154,7 +150,7 @@ install_from_catalog() {
     return 1
   fi
 
-  if ! mark_theme "$staging/theme" "$name" "$repo" "$commit"; then
+  if ! mark_theme "$staging/theme" "$commit"; then
     rm -rf "$staging"
     echo "Error: Could not write marketplace marker for '$name'."
     return 1

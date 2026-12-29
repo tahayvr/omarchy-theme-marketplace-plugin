@@ -61,7 +61,12 @@ Item {
     printErrors: false
   }
 
-  Component.onCompleted: root.loadLibrary()
+  Component.onCompleted: {
+    root.loadLibrary()
+    // Reading the installed themes also brings older markers up to date, so it
+    // happens when the shell starts and not only when the browser is opened.
+    installedProc.running = true
+  }
 
   // Read again at each opening and each release check, not only at startup, so
   // a change made elsewhere meanwhile is taken up rather than saved over.

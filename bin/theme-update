@@ -55,16 +55,41 @@ reapply_files() {
   fi
 }
 
+# The marker is the commit alone, or JSON where a renamed folder needs its
+# listed name kept (see theme-marker).
+mark_commit() {
+  local marker="$1/.git/omarchy-marketplace"
+  local commit="$2"
+
+  if [[ $(head -c 1 "$marker") == "{" ]]; then
+    jq --arg commit "$commit" '.commit = $commit' "$marker" >"$marker.new"
+  else
+    printf '%s\n' "$commit" >"$marker.new"
+  fi && mv -f "$marker.new" "$marker" && return 0
+
+  rm -f "$marker.new"
+  return 1
+}
+
+# A theme Omarchy's own marketplace installed has no origin to fetch from, so
+# the repo the marketplace lists stands in.
+fetch_commit() {
+  local theme="$1"
+  local commit="$2"
+  local repo="$3"
+
+  git -C "$theme" cat-file -e "$commit^{commit}" 2>/dev/null && return 0
+  git -C "$theme" fetch --quiet origin "$commit" 2>/dev/null && return 0
+  omarchy-git-url-check "$repo" && git -C "$theme" fetch --quiet -- "$repo" "$commit" 2>/dev/null
+}
+
 update_pinned() {
   local theme="$1"
-  local name
-  local installed
+  local name="$2"
+  local installed="$3"
   local entry
   local latest
   local from_cache
-
-  name=$(jq -r '.name // empty' "$theme/.git/omarchy-marketplace")
-  installed=$(jq -r '.commit // empty' "$theme/.git/omarchy-marketplace")
 
   # The registry's own answer first. The cached catalog stands in when it does
   # not answer, but that cache can be older than the install, so what it says
@@ -99,8 +124,7 @@ update_pinned() {
     return 0
   fi
 
-  if ! git -C "$theme" cat-file -e "$latest^{commit}" 2>/dev/null &&
-    ! git -C "$theme" fetch --quiet origin "$latest" 2>/dev/null; then
+  if ! fetch_commit "$theme" "$latest" "$(jq -r '.repo // empty' <<<"$entry")"; then
     echo "  could not fetch ${latest:0:12}; left at ${installed:0:12}"
     return 1
   fi
@@ -119,10 +143,7 @@ update_pinned() {
   fi
   git -C "$theme" checkout --quiet --detach "$latest" || return 1
 
-  if ! jq --arg commit "$latest" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '.commit = $commit | .installed_at = $at' "$theme/.git/omarchy-marketplace" >"$theme/.git/omarchy-marketplace.new" ||
-    ! mv -f "$theme/.git/omarchy-marketplace.new" "$theme/.git/omarchy-marketplace"; then
-    rm -f "$theme/.git/omarchy-marketplace.new"
+  if ! mark_commit "$theme" "$latest"; then
     echo "  could not update marketplace marker"
     return 1
   fi
@@ -141,14 +162,14 @@ found=0
 
 for theme in "${themes[@]}"; do
   name=$(basename "$theme")
-  listed=$(jq -r '.name // empty' "$theme/.git/omarchy-marketplace")
+  IFS=$'\t' read -r listed commit < <(bash "$BIN_DIR/theme-marker" "$theme")
   [[ -z $only || $listed == "$only" ]] || continue
   found=1
 
   echo "Updating: $name"
 
   THEME_MOVED=0
-  update_pinned "$theme" || status=1
+  update_pinned "$theme" "$listed" "$commit" || status=1
   (( THEME_MOVED )) && moved+=("$name")
 done
 
