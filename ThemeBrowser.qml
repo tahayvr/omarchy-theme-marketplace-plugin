@@ -403,6 +403,7 @@ Item {
   readonly property string glyphRefresh: ""
   readonly property string glyphClose: ""
   readonly property string glyphStar: ""
+  readonly property string glyphNew: "\uDB81\uDE74"
   readonly property string glyphCheck: ""
   readonly property string glyphVideo: "\uf008"
   readonly property string glyphInstalls: "\uf019"
@@ -1856,18 +1857,16 @@ Item {
                         Badge {
                           visible: cell.modelData.featured
                           glyph: root.glyphStar
-                          label: ThemeCatalog.toggleLabel("featured", root.tr) // i18n: ignore
                         }
 
                         Badge {
                           visible: cell.fresh
-                          label: ThemeCatalog.toggleLabel("onlyNew", root.tr) // i18n: ignore
+                          glyph: root.glyphNew
                         }
 
                         Badge {
                           visible: cell.modelData.hasVideo
                           glyph: root.glyphVideo
-                          label: strings.t("video")
                         }
                       }
 
@@ -2719,7 +2718,8 @@ Item {
     }
   }
 
-  // A small label laid over a preview: featured, new, installed, in use.
+  // A small mark laid over a preview: an icon alone for featured, new and video,
+  // and words for what is installed.
   component Badge: Rectangle {
     id: badge
 
@@ -2748,6 +2748,7 @@ Item {
 
       Text {
         textFormat: Text.PlainText
+        visible: badge.label !== ""
         text: badge.label
         color: badge.filled ? root.background : root.foreground
         font.family: root.fontFamily
