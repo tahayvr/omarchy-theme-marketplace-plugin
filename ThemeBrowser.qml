@@ -316,6 +316,7 @@ Item {
   property string catalogWarning: ""
 
   property var themes: []
+  readonly property bool hasSuperthemes: themes.some(function(theme) { return theme.isSuper })
   property var filtered: []
   // The curators' collections that are in season, from the same catalog.
   property var collections: []
@@ -396,7 +397,7 @@ Item {
   readonly property int innerRadius: Math.max(2, cornerRadius - 2)
   property string fontFamily: Style.font.menuFamily
 
-  // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video,
+  // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video, bolt,
   // download, bell, moon, sun, sort, bookmark (filled and outlined), person.
   readonly property string glyphShuffle: "\uf074"
   readonly property string glyphSearch: ""
@@ -406,6 +407,7 @@ Item {
   readonly property string glyphNew: "\uDB81\uDE74"
   readonly property string glyphCheck: ""
   readonly property string glyphVideo: "\uf008"
+  readonly property string glyphSuper: "\uf0e7"
   readonly property string glyphInstalls: "\uf019"
   readonly property string glyphBell: "\uf0f3"
   readonly property string glyphDark: "\uf186"
@@ -832,7 +834,9 @@ Item {
 
   // Label/value pairs for the facts under the actions.
   function detailRows(theme) {
-    var style = theme.mode === "light" ? strings.t("filterLight") : strings.t("filterDark")
+    var style = theme.modes.map(function(mode) {
+      return mode === "light" ? strings.t("filterLight") : strings.t("filterDark")
+    }).join(root.factSeparator)
     if (theme.hue) style += root.factSeparator + ThemeCatalog.hueLabel(theme.hue, root.tr)
 
     var wallpapers = strings.t("none")
@@ -856,6 +860,12 @@ Item {
       motion.push(strings.tn("loopCount", theme.loopCount).arg(I18n.formatNumber(theme.loopCount)))
     if (motion.length > 0)
       rows.push({ label: strings.t("detailMotion"), value: motion.join(root.factSeparator) })
+
+    // What it brings beyond colors and wallpapers; most themes bring nothing more.
+    if (theme.pieces.length > 0)
+      rows.push({ label: strings.t("detailChanges"), value: theme.pieces.map(function(piece) {
+        return ThemeCatalog.pieceLabel(piece, root.tr)
+      }).join(root.factSeparator) })
 
     rows.push({ label: strings.t("detailLicense"), value: theme.license || strings.t("licenseNotStated") })
     rows.push({ label: strings.t("detailListed"), value: root.listedDate(theme.addedAt) || "—" })
@@ -1567,18 +1577,21 @@ Item {
             }
 
             Repeater {
-              model: ["featured", "installed", "video", "bookmarks", "following"]
+              model: ["featured", "installed", "video", "super", "bookmarks", "following"]
 
               Chip {
                 required property string modelData
 
                 // These are named on hover.
                 readonly property string iconTip: modelData === "video" ? strings.t("tipVideo")
+                  : modelData === "super" ? strings.t("tipSuper")
                   : modelData === "bookmarks" ? strings.t("tipBookmarks")
                   : modelData === "following" ? strings.t("tipFollowing") : ""
 
+                // Nothing to filter until the marketplace lists a supertheme.
+                visible: modelData !== "super" || root.hasSuperthemes || root.filters.super === true
                 height: root.controlHeight
-                glyph: ({ featured: root.glyphStar, video: root.glyphVideo,
+                glyph: ({ featured: root.glyphStar, video: root.glyphVideo, super: root.glyphSuper,
                   bookmarks: root.glyphBookmark, following: root.glyphFollowing })[modelData] || ""
                 label: iconTip ? "" : ThemeCatalog.toggleLabel(modelData, root.tr)
                 tip: iconTip ? iconTip.arg(root.toggleKeys(modelData)) : root.toggleKeys(modelData)
@@ -1867,6 +1880,12 @@ Item {
                         Badge {
                           visible: cell.modelData.hasVideo
                           glyph: root.glyphVideo
+                        }
+
+                        Badge {
+                          visible: cell.modelData.isSuper
+                          glyph: root.glyphSuper
+                          tip: strings.t("supertheme")
                         }
                       }
 
@@ -2377,6 +2396,18 @@ Item {
                 Text {
                   textFormat: Text.PlainText
                   width: parent.width
+                  visible: root.current !== null && root.current.omarchyMin !== ""
+                  wrapMode: Text.WordWrap
+                  text: root.current ? strings.t("needsOmarchy").arg(ThemeCatalog.versionLabel(root.current.omarchyMin)) : ""
+                  color: root.foreground
+                  opacity: 0.6
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
                   visible: root.current !== null && root.current.archived === true
                   wrapMode: Text.WordWrap
                   text: strings.t("archivedNote")
@@ -2718,19 +2749,25 @@ Item {
     }
   }
 
-  // A small mark laid over a preview: an icon alone for featured, new and video,
-  // and words for what is installed.
+  // A small mark laid over a preview: an icon alone for featured, new, video and
+  // superthemes, and words for what is installed.
   component Badge: Rectangle {
     id: badge
 
     property string glyph: ""
     property string label: ""
+    property string tip: ""
     property bool filled: false
 
     width: badgeRow.width + Style.spacing.md * 2
     height: Style.font.caption + Style.spacing.sm * 2
     radius: Style.spacing.xs
     color: filled ? root.accent : Util.alpha(root.background, 0.85)
+
+    HoverHandler {
+      enabled: badge.tip !== ""
+      onHoveredChanged: root.hoverTip(badge, badge.tip, hovered)
+    }
 
     Row {
       id: badgeRow

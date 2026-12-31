@@ -112,6 +112,31 @@ make_hostile_repo() {
   printf '%s' "$dir"
 }
 
+# A supertheme: a theme.toml, the pieces it can bring, and pictures it names by
+# paths of its own. Beside them, what must stay out of every one of its folders.
+add_pieces() {
+  local dir="$1"
+  local file
+
+  mkdir -p "$dir"/{icons/nested,cursors,fonts,screensaver,splash,titlebar,docs,backgrounds/light,backgrounds/dark/a.png,titlebar/evil.svg}
+  for file in "${PIECES[@]}" "${PICTURES[@]}" "${SMUGGLED[@]}"; do
+    printf 'data\n' >"$dir/$file"
+  done
+  git -C "$dir" -c user.email=t@e -c user.name=t add -A
+  git -C "$dir" -c user.email=t@e -c user.name=t commit --quiet -m pieces
+}
+
+PIECES=(
+  startup.ogg icons/btop.svg icons/files.svg.tpl icons/foot.png cursors/cursors.toml cursors/default.svg.tpl
+  fonts/Chicago.ttf screensaver/screensaver.frag screensaver/screensaver.toml screensaver/image1.png
+  splash/unlock.png splash/shutdown-2.png backgrounds/light/day.jpg backgrounds/dark/night.webp
+)
+PICTURES=(titlebar/bar.svg titlebar/close.png)
+SMUGGLED=(
+  icons/install.sh icons/nested/evil.sh cursors/evil.sh fonts/evil.lua screensaver/Main.qml splash/evil.sh
+  titlebar/evil.sh titlebar/evil.svg/evil.sh backgrounds/light/evil.sh backgrounds/dark/a.png/evil.sh docs/notes.md
+)
+
 # "delta" is listed under a name its repo does not derive to (omarchy-dlt-theme).
 for name in alpha beta gamma delta; do
   repo_name="$name"
@@ -257,6 +282,49 @@ done
 shipped=("${shipped[@]/alacritty.toml/}")
 [[ -z ${shipped[*]// /} ]] || fail "no color file Omarchy generates is taken from a listed theme" "still checks out: ${shipped[*]}"
 pass "no color file Omarchy generates is taken from a listed theme"
+
+# Pieces come with any theme; the pictures a theme.toml names only with one.
+add_pieces "${REPOS[beta]}"
+COMMITS[beta]=$(git -C "${REPOS[beta]}" rev-parse HEAD)
+write_catalog
+forget_catalog
+install_theme beta >/dev/null
+for file in "${PIECES[@]}"; do
+  [[ -f $THEMES/beta/$file ]] || fail "a theme's pieces are checked out" "missing $file"
+done
+pass "a theme's pieces are checked out"
+for file in "${PICTURES[@]}" "${SMUGGLED[@]}" docs/screenshot.png; do
+  [[ ! -e $THEMES/beta/$file ]] || fail "nothing else in a theme's folders is" "checked out $file"
+done
+pass "nothing else in a theme's folders is"
+
+printf '[theme]\n' >"${REPOS[beta]}/theme.toml"
+printf 'colors\n' >"${REPOS[beta]}/alacritty.toml"
+git -C "${REPOS[beta]}" -c user.email=t@e -c user.name=t add -A
+git -C "${REPOS[beta]}" -c user.email=t@e -c user.name=t commit --quiet -m supertheme
+COMMITS[beta]=$(git -C "${REPOS[beta]}" rev-parse HEAD)
+write_catalog
+forget_catalog
+
+assert_supertheme() {
+  local file
+
+  for file in theme.toml colors.toml backgrounds/one.jpg "${PIECES[@]}" "${PICTURES[@]}"; do
+    [[ -f $THEMES/beta/$file ]] || fail "$1" "missing $file"
+  done
+  for file in alacritty.toml neovim.lua "${SMUGGLED[@]}"; do
+    [[ ! -e $THEMES/beta/$file ]] || fail "$1" "checked out $file"
+  done
+  assert_equal "$1" "$(git -C "$THEMES/beta" status --porcelain)" ""
+}
+
+update_themes beta >/dev/null 2>&1
+assert_supertheme "an update to a theme.toml brings the pictures it names, and no code"
+rm -rf "$THEMES/beta"
+install_theme beta >/dev/null
+assert_supertheme "so does installing it"
+rm -rf "$THEMES/beta"
+reset_calls
 
 # A swap that fails and cannot be undone keeps the old copy rather than
 # cleaning it away with the staging folder. Every move onto the theme's own

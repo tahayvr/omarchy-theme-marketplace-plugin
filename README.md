@@ -4,7 +4,7 @@ Browse the community themes listed on [themes.omarchy.org](https://themes.omarch
 
 ![Theme Marketplace](preview.png)
 
-A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, license and listing date. Filter by dark or light, featured, installed, video wallpapers, your bookmarks or the artists you follow; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or color. A color can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
+A wall of theme previews with the selected one written out beside it: its palette, artist, wallpapers, intros and loops, license and listing date. Filter by dark or light, featured, installed, video wallpapers, superthemes, your bookmarks or the artists you follow; sort by trending, most installed, stars, newest or name; type anywhere to search by name, artist, tag, description or color. A color can be a name (`teal`, `violet`) or a hex code (`#ff8800`), which finds the themes with an accent near it, closest first. The curators' collections from the marketplace sit above the grid, each in its curators' order. Click the preview in the pane to enlarge it.
 
 ## Install
 
@@ -30,7 +30,7 @@ For example, in `~/.config/hypr/bindings.lua` (pick a key that is free on your s
 o.bind("SUPER + ALT + T", "Theme marketplace", "omarchy-shell shell toggle tahayvr.theme-marketplace '{}'")
 ```
 
-The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"search":"#ff8800"}`, `{"collection":"winter"}`, `{"onlyNew":true}`, `{"installed":true}`, `{"video":true}`, `{"bookmarks":true}`, `{"following":true}`, and `{"refresh":true}` to re-download the catalog first.
+The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured":true}`, `{"search":"dune"}`, `{"hue":"blue"}`, `{"search":"#ff8800"}`, `{"collection":"winter"}`, `{"onlyNew":true}`, `{"installed":true}`, `{"video":true}`, `{"super":true}`, `{"bookmarks":true}`, `{"following":true}`, and `{"refresh":true}` to re-download the catalog first.
 
 | Keys | Action |
 | --- | --- |
@@ -42,7 +42,7 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 | Ctrl+S | Cycle the sort order |
 | Tab, Shift+Tab | Step through the collections |
 | Ctrl+L | Find themes colored like the selected one |
-| Alt+1 to Alt+7 | Toggle Dark, Light, Featured, Installed, Video, Bookmarks, Following |
+| Alt+1 to Alt+8 | Toggle Dark, Light, Featured, Installed, Video, Bookmarks, Following, Superthemes |
 | Ctrl+D | Bookmark the selected theme, or remove its bookmark |
 | Ctrl+F | Follow or unfollow its artist |
 | Ctrl+N | Turn release alerts on or off |
@@ -50,6 +50,10 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 | Ctrl+G | Jump to a random theme in the list |
 | Ctrl+R | Refresh the catalog |
 | Esc | Clear the search, then the filters, then close |
+
+## Superthemes
+
+From Omarchy v4.7 a theme can change more of the desktop than its colors: titlebars, the bar, the lock screen, icons, cursors, fonts, a screensaver, a startup sound. The marketplace marks these with a bolt, and the bolt in the toolbar shows just them. **Changes**, in the details, lists what a theme brings. A theme that does not work on older versions says so under its buttons.
 
 ## Bookmarks and following
 
@@ -63,7 +67,7 @@ Your bookmarks, follows, alert setting and the releases already announced are ke
 
 A listed theme is a stranger's repository picked off a wall of previews, so the marketplace installs it more carefully than `omarchy theme install <url>` does:
 
-- **Only color and art is checked out.** The clone is a sparse, blobless checkout of `colors.toml`, `alacritty.toml`, `light.mode`, the preview image, license and readme files, and the images and videos directly in `backgrounds/` (plus `backgrounds/intros/` and `backgrounds/loops/`). Scripts, Lua, editor configs and everything else never reach the disk, or even get downloaded. The list is in [`bin/theme-files`](bin/theme-files).
+- **Only color and art is checked out.** The clone is a sparse, blobless checkout of `colors.toml`, `theme.toml`, `alacritty.toml`, `light.mode`, the preview image, license and readme files, the images and videos directly in `backgrounds/` (plus its `intros/`, `loops/`, `light/` and `dark/`), and what a supertheme brings: `icons/`, `cursors/`, `fonts/`, `screensaver/` (a shader or a movie), `splash/`, a startup sound, and with a `theme.toml` the SVG and PNG pictures it draws with. Scripts, Lua, editor configs and everything else never reach the disk, or even get downloaded. The list is in [`bin/theme-files`](bin/theme-files).
 - **It is pinned to the commit the marketplace validated.** The theme is checked out at that exact commit, not its branch, so nothing pushed after validation is installed. A repo that no longer has the commit is refused rather than installed at its latest.
 - **It installs under the listed name**, in `~/.config/omarchy/themes/<name>`, and a marker inside its clone, `.git/omarchy-marketplace`, holds that commit (never staged by Omarchy, and nothing a theme repository can ship itself). It is the same file Omarchy's own marketplace writes. Themes installed by an older version of this plugin, whose marker held JSON, are converted when the shell starts.
 - **Your own copies are never touched.** A theme folder without the marker (one you cloned, made, or installed from a URL) or a symlink to your working copy is never installed over or removed from here; the marketplace labels it "Your copy".
