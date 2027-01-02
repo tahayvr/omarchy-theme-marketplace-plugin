@@ -92,6 +92,7 @@ update_pinned() {
   local entry
   local latest
   local from_cache
+  local needs
 
   # The registry's own answer first. The cached catalog stands in when it does
   # not answer, but that cache can be older than the install, so what it says
@@ -123,6 +124,13 @@ update_pinned() {
   if [[ $latest == "$installed" ]]; then
     reapply_files "$theme" "$latest" || return 1
     echo "  already at the validated commit ${installed:0:12}"
+    return 0
+  fi
+
+  # What works here stays until Omarchy itself is updated.
+  needs=$(jq -r '.omarchy_min // empty' <<<"$entry")
+  if ! bash "$BIN_DIR/omarchy-release" "$needs"; then
+    echo "  the newest version needs Omarchy $needs; left at ${installed:0:12}"
     return 0
   fi
 

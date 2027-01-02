@@ -42,7 +42,7 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 | Ctrl+S | Cycle the sort order |
 | Tab, Shift+Tab | Step through the collections |
 | Ctrl+L | Find themes colored like the selected one |
-| Alt+1 to Alt+8 | Toggle Dark, Light, Featured, Installed, Video, Bookmarks, Following, Superthemes |
+| Alt+1 to Alt+8 | Toggle Dark, Light, Featured, Installed, Video, Superthemes, Bookmarks, Following |
 | Ctrl+D | Bookmark the selected theme, or remove its bookmark |
 | Ctrl+F | Follow or unfollow its artist |
 | Ctrl+N | Turn release alerts on or off |
@@ -53,7 +53,7 @@ The payload can open it pre-filtered: `{"light":true}`, `{"dark":true,"featured"
 
 ## Superthemes
 
-From Omarchy v4.7 a theme can change more of the desktop than its colors: titlebars, the bar, the lock screen, icons, cursors, fonts, a screensaver, a startup sound. The marketplace marks these with a bolt, and the bolt in the toolbar shows just them. **Changes**, in the details, lists what a theme brings. A theme that does not work on older versions says so under its buttons.
+From Omarchy v4.7 a theme can change more of the desktop than its colors: titlebars, the bar, the lock screen, icons, cursors, fonts, a screensaver, a startup sound. The marketplace marks these with a bolt, and the bolt in the toolbar shows just them. **Changes**, in the details, lists what a theme brings. A theme that does not work on older versions says which one it needs; on an older Omarchy it cannot be installed, and a theme you already have is not updated to a version that needs a newer one. Dev and edge builds count as the newest.
 
 ## Bookmarks and following
 
@@ -67,7 +67,7 @@ Your bookmarks, follows, alert setting and the releases already announced are ke
 
 A listed theme is a stranger's repository picked off a wall of previews, so the marketplace installs it more carefully than `omarchy theme install <url>` does:
 
-- **Only color and art is checked out.** The clone is a sparse, blobless checkout of `colors.toml`, `theme.toml`, `alacritty.toml`, `light.mode`, the preview image, license and readme files, the images and videos directly in `backgrounds/` (plus its `intros/`, `loops/`, `light/` and `dark/`), and what a supertheme brings: `icons/`, `cursors/`, `fonts/`, `screensaver/` (a shader or a movie), `splash/`, a startup sound, and with a `theme.toml` the SVG and PNG pictures it draws with. Scripts, Lua, editor configs and everything else never reach the disk, or even get downloaded. The list is in [`bin/theme-files`](bin/theme-files).
+- **Only color and art is checked out.** The clone is a sparse, blobless checkout of `colors.toml`, `theme.toml`, `alacritty.toml`, `light.mode`, the preview image, license and readme files, the images and videos directly in `backgrounds/` (plus its `intros/`, `loops/`, `light/` and `dark/`), and what a supertheme brings: `icons/`, `cursors/`, `fonts/`, `screensaver/` (a shader or a movie), `splash/`, a startup sound, and with a `theme.toml` the SVG and PNG pictures and text art it draws with. Scripts, Lua, editor configs and everything else never reach the disk, or even get downloaded. The list is in [`bin/theme-files`](bin/theme-files).
 - **It is pinned to the commit the marketplace validated.** The theme is checked out at that exact commit, not its branch, so nothing pushed after validation is installed. A repo that no longer has the commit is refused rather than installed at its latest.
 - **It installs under the listed name**, in `~/.config/omarchy/themes/<name>`, and a marker inside its clone, `.git/omarchy-marketplace`, holds that commit (never staged by Omarchy, and nothing a theme repository can ship itself). It is the same file Omarchy's own marketplace writes. Themes installed by an older version of this plugin, whose marker held JSON, are converted when the shell starts.
 - **Your own copies are never touched.** A theme folder without the marker (one you cloned, made, or installed from a URL) or a symlink to your working copy is never installed over or removed from here; the marketplace labels it "Your copy".
@@ -76,7 +76,7 @@ A listed theme is a stranger's repository picked off a wall of previews, so the 
 
 ## Updating
 
-A marketplace theme stays on its validated commit until it is moved on. When the registry has validated a newer commit, the theme's pane shows an **Update** button (Ctrl+P). It only appears for themes the marketplace installed, and only moves them to a commit the marketplace validated; your own copies never get one. The bell in the toolbar counts the themes with an update waiting; click it to see them, with an **Update all** button that updates every marketplace theme at once, as does:
+A marketplace theme stays on its validated commit until it is moved on. When the registry has validated a newer commit, the theme's pane shows an **Update** button (Ctrl+P). So does a theme installed by an older version of this plugin that left out files it now installs, such as `theme.toml`. It only appears for themes the marketplace installed, and only moves them to a commit the marketplace validated; your own copies never get one. The bell in the toolbar counts the themes with an update waiting; click it to see them, with an **Update all** button that updates every marketplace theme at once, as does:
 
 ```bash
 bash ~/.config/omarchy/plugins/tahayvr.theme-marketplace/bin/theme-update
@@ -94,6 +94,7 @@ Everything runs as you, from the plugin's `bin/` folder or Omarchy's own command
 | `bin/theme-install <name>` | The install described above (`git`, `jq`, `omarchy-git-url-check`, `omarchy-theme-set`) |
 | `bin/theme-update [name]` | Moves marketplace themes to their newest validated commit (`git`, `jq`, `omarchy-theme-refresh`) |
 | `bin/theme-pinned` | Lists the themes installed from the marketplace |
+| `bin/omarchy-release` | Tells which Omarchy release this is, for themes that need a newer one (`omarchy-version`) |
 | `omarchy-theme-set`, `omarchy-theme-remove` | Switch to and remove a theme |
 | `omarchy-launch-browser` | Open a theme's page |
 | `omarchy-notification-send` | Announces new themes from artists you follow, when alerts are on |

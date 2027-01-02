@@ -378,6 +378,10 @@ assertEqual(Catalog.versionLabel('4.7.2'), 'v4.7.2', 'and keeps a patch number t
 const pieceNames = ['windows', 'bar', 'desktop', 'lock', 'icons', 'cursors', 'fonts', 'screensaver', 'splash', 'sound']
 assertDeepEqual(pieceNames.filter(p => Catalog.pieceLabel(p, (key, english) => i18n[key] === english ? 'same' : '') !== 'same'), [], 'every piece is in i18n/en.json, in the same words')
 
+const needs = (min, release) => Catalog.needsNewer({ omarchyMin: min }, release)
+assertDeepEqual([needs('4.7.0', '4.6.3'), needs('4.10.0', '4.9.9'), needs('4.7.2', '4.7.1')], [true, true, true], 'a theme can need a newer release')
+assertDeepEqual([needs('4.7.0', '4.7.0'), needs('4.7.0', '4.10.0'), needs('4.7.0', '5.0'), needs('4.7.0', ''), needs('', '4.6.3')], [false, false, false, false, false], 'one that is new enough, a dev build and a theme that names none are fine')
+
 // What a failed action is reported as.
 assertEqual(Catalog.failureReason("Error: 'x' no longer has the commit.\n", "Cloning into '/a/b'...\n"), "'x' no longer has the commit.", 'the script\'s own error is the reason, not git\'s progress')
 assertEqual(Catalog.failureReason('', "Cloning into '/a/b'...\nfatal: no space left\n"), 'fatal: no space left', 'without one, the last thing said on stderr is')

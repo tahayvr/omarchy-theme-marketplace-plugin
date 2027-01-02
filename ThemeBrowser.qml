@@ -331,6 +331,11 @@ Item {
   // The commit each marketplace theme is pinned to, by its listed name, so a
   // theme the registry has validated a newer commit of can offer an update.
   property var installedCommits: ({})
+  // Set on a numbered release, and empty on a dev or edge build.
+  property string omarchyRelease: ""
+  onOmarchyReleaseChanged: if (root.themes.length > 0) root.scheduleRebuild()
+  // Installed under an older file list, and lacking files an update would bring.
+  property var lackingFiles: ({})
   property var outdatedNames: []
   property var outdatedSet: ({})
   // What an install or update here last came to, by theme: the commit the
@@ -476,6 +481,7 @@ Item {
     if (busyName === current.name) return "busy"
     if (activeName === current.name) return "inUse"
     if (isInstalled(current.name)) return "installed"
+    if (ThemeCatalog.needsNewer(current, omarchyRelease)) return "tooNew"
     return "available"
   }
 
@@ -885,6 +891,8 @@ Item {
   function isOutdated(theme) {
     if (!theme || !theme.commit) return false
     if (root.installedSet[theme.name] !== true) return false
+    if (ThemeCatalog.needsNewer(theme, root.omarchyRelease)) return false
+    if (root.lackingFiles[theme.name] === true) return true
     var pinned = root.installedCommits[theme.name]
     var settled = root.settledCommits[theme.name]
     if (settled && settled.listed === theme.commit && settled.pinned === pinned) return false
@@ -1201,6 +1209,15 @@ Item {
   }
 
   Process {
+    running: true
+    command: root.script("omarchy-release")
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.omarchyRelease = String(text || "").trim()
+    }
+  }
+
+  Process {
     id: installedProc
     command: root.script("theme-pinned").concat(["--commits"])
     stdout: StdioCollector {
@@ -1209,15 +1226,18 @@ Item {
         var lines = String(text || "").trim()
         var names = []
         var commits = {}
+        var lacking = {}
         var rows = lines ? lines.split("\n") : []
         for (var i = 0; i < rows.length; i++) {
           var parts = rows[i].split("\t")
           if (!parts[0]) continue
           names.push(parts[0])
           commits[parts[0]] = parts[1] || ""
+          if (parts[2] === "files") lacking[parts[0]] = true
         }
         root.installedNames = names
         root.installedCommits = commits
+        root.lackingFiles = lacking
         if (root.settling.length > 0) root.noteSettled(commits)
         if (root.themes.length > 0) root.scheduleRebuild()
       }
@@ -2300,6 +2320,7 @@ Item {
                           return strings.t("removing")
                         }
                         if (root.currentState === "inUse") return strings.t("inUse")
+                        if (root.currentState === "tooNew") return strings.t("needsOmarchy").arg(ThemeCatalog.versionLabel(root.current.omarchyMin))
                         if (root.currentState === "installed") return strings.t("use").arg(ThemeCatalog.isolate(root.current.title))
                         return strings.t("install").arg(ThemeCatalog.isolate(root.current.title))
                       }
@@ -2396,7 +2417,7 @@ Item {
                 Text {
                   textFormat: Text.PlainText
                   width: parent.width
-                  visible: root.current !== null && root.current.omarchyMin !== ""
+                  visible: root.current !== null && root.current.omarchyMin !== "" && root.currentState !== "tooNew"
                   wrapMode: Text.WordWrap
                   text: root.current ? strings.t("needsOmarchy").arg(ThemeCatalog.versionLabel(root.current.omarchyMin)) : ""
                   color: root.foreground

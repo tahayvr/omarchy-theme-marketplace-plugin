@@ -162,11 +162,12 @@ THEME_FILES=(
 )
 
 # A theme.toml names the pictures it draws titlebars, frames and bar marks with
-# by any path in the theme, always an SVG or a PNG. Only a theme that has one
-# gets them all, so other themes' screenshots and artwork are left in the repo.
+# by any path in the theme, always an SVG or a PNG, and the text art for About
+# and the screensaver the same way. Only a theme that has one gets them all, so
+# other themes' screenshots and artwork are left in the repo.
 # It is also a palette, so there is nothing to derive from an alacritty.toml.
 if (( $# == 2 )) && [[ $(git -C "$1" ls-tree "$2" -- theme.toml) == "100"* ]]; then
-  THEME_FILES+=("!/alacritty.toml" "*.svg" "*.png" "!*/")
+  THEME_FILES+=("!/alacritty.toml" "*.svg" "*.png" "*.txt" "!*/")
 fi
 
 printf '%s\n' "${THEME_FILES[@]}"

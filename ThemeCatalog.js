@@ -18,9 +18,9 @@ var TOGGLES = [
   { key: "featured" },
   { key: "installed" },
   { key: "video" },
+  { key: "super" },
   { key: "bookmarks" },
-  { key: "following" },
-  { key: "super" }
+  { key: "following" }
 ]
 
 // tr is an optional translate(key, english) from the QML side (I18n.t) and
@@ -197,6 +197,18 @@ function pieceLabel(piece, tr) {
 // "4.7.0" as people write it: v4.7.
 function versionLabel(version) {
   return "v" + String(version || "").replace(/^(\d+\.\d+)\.0$/, "$1")
+}
+
+// Whether a theme needs a newer Omarchy than this release, as bin/omarchy-release
+// prints it: nothing for a dev or edge build, which is ahead of any release.
+function needsNewer(theme, release) {
+  if (!theme || !release || !/^\d+(\.\d+)*$/.test(theme.omarchyMin)) return false
+  var have = release.split(".").map(Number)
+  var need = theme.omarchyMin.split(".").map(Number)
+  for (var i = 0; i < 3; i++) {
+    if ((have[i] || 0) !== (need[i] || 0)) return (have[i] || 0) < (need[i] || 0)
+  }
+  return false
 }
 
 function hasMode(theme, mode) {
@@ -849,6 +861,7 @@ if (typeof module !== "undefined") {
     toggleLabel: toggleLabel,
     pieceLabel: pieceLabel,
     versionLabel: versionLabel,
+    needsNewer: needsNewer,
     hueLabel: hueLabel,
     failureReason: failureReason,
     nextSort: nextSort,

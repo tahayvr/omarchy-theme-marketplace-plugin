@@ -96,6 +96,7 @@ install_from_catalog() {
   local commit
   local path
   local staging
+  local needs
 
   entry=$(bash "$BIN_DIR/theme-catalog" --entry "$name" --live) || return 1
 
@@ -109,6 +110,13 @@ install_from_catalog() {
 
   if ! looks_like_a_commit "$commit"; then
     echo "Error: the marketplace lists '$name' at '$commit', which is not a commit id."
+    return 1
+  fi
+
+  # An older Omarchy would fail to apply it, or apply only some of it.
+  needs=$(jq -r '.omarchy_min // empty' <<<"$entry")
+  if ! bash "$BIN_DIR/omarchy-release" "$needs"; then
+    echo "Error: '$name' needs Omarchy $needs or newer. Update Omarchy first."
     return 1
   fi
 

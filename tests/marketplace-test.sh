@@ -42,7 +42,7 @@ install_theme() { bash "$PLUGIN/bin/theme-install" "$@"; }
 update_themes() { bash "$PLUGIN/bin/theme-update" "$@"; }
 catalog() { bash "$PLUGIN/bin/theme-catalog" "$@"; }
 pinned() { bash "$PLUGIN/bin/theme-pinned" "$@"; }
-theme_files() { bash "$PLUGIN/bin/theme-files"; }
+theme_files() { bash "$PLUGIN/bin/theme-files" "$@"; }
 
 # --- setup ------------------------------------------------------------------
 
@@ -112,8 +112,8 @@ make_hostile_repo() {
   printf '%s' "$dir"
 }
 
-# A supertheme: a theme.toml, the pieces it can bring, and pictures it names by
-# paths of its own. Beside them, what must stay out of every one of its folders.
+# A supertheme: a theme.toml, the pieces it can bring, and pictures and text art
+# it names by paths of its own. Beside them, what must stay out of every one of its folders.
 add_pieces() {
   local dir="$1"
   local file
@@ -131,7 +131,7 @@ PIECES=(
   fonts/Chicago.ttf screensaver/screensaver.frag screensaver/screensaver.toml screensaver/image1.png
   splash/unlock.png splash/shutdown-2.png backgrounds/light/day.jpg backgrounds/dark/night.webp
 )
-PICTURES=(titlebar/bar.svg titlebar/close.png)
+PICTURES=(titlebar/bar.svg titlebar/close.png logo.txt titlebar/about.txt)
 SMUGGLED=(
   icons/install.sh icons/nested/evil.sh cursors/evil.sh fonts/evil.lua screensaver/Main.qml splash/evil.sh
   titlebar/evil.sh titlebar/evil.svg/evil.sh backgrounds/light/evil.sh backgrounds/dark/a.png/evil.sh docs/notes.md
@@ -187,6 +187,10 @@ cat >"$STUBS/omarchy-theme-set" <<'STUB'
 #!/bin/bash
 printf '%s' "$1" >"$HOME/.local/state/omarchy/current/theme.name"
 printf 'theme-set %s\n' "$1" >>"$TEST_CALLS"
+STUB
+cat >"$STUBS/omarchy-version" <<'STUB'
+#!/bin/bash
+printf '%s\n' "${TEST_VERSION:-dev (abc1234)}"
 STUB
 cat >"$STUBS/omarchy-theme-refresh" <<'STUB'
 #!/bin/bash
@@ -283,7 +287,7 @@ shipped=("${shipped[@]/alacritty.toml/}")
 [[ -z ${shipped[*]// /} ]] || fail "no color file Omarchy generates is taken from a listed theme" "still checks out: ${shipped[*]}"
 pass "no color file Omarchy generates is taken from a listed theme"
 
-# Pieces come with any theme; the pictures a theme.toml names only with one.
+# Pieces come with any theme; the pictures and text a theme.toml names only with one.
 add_pieces "${REPOS[beta]}"
 COMMITS[beta]=$(git -C "${REPOS[beta]}" rev-parse HEAD)
 write_catalog
@@ -319,11 +323,61 @@ assert_supertheme() {
 }
 
 update_themes beta >/dev/null 2>&1
-assert_supertheme "an update to a theme.toml brings the pictures it names, and no code"
+assert_supertheme "an update to a theme.toml brings the pictures and text it names, and no code"
 rm -rf "$THEMES/beta"
 install_theme beta >/dev/null
 assert_supertheme "so does installing it"
+beta_row() { pinned --commits | grep '^beta'; }
+assert_equal "a theme with all its files has nothing to update" "$(beta_row)" "beta	${COMMITS[beta]}"
+
+# As a version that did not know theme.toml left it, on the same commit.
+theme_files | grep -vE '^/(theme\.toml|icons|cursors|fonts|splash|screensaver|startup)' |
+  git -C "$THEMES/beta" sparse-checkout set --no-cone --stdin
+[[ ! -e $THEMES/beta/theme.toml ]] || fail "the older list leaves out theme.toml"
+assert_equal "one installed under an older list is told apart" "$(beta_row)" "beta	${COMMITS[beta]}	files"
+update_themes beta >/dev/null 2>&1
+assert_supertheme "updating it brings what was left out"
+assert_equal "and settles it" "$(beta_row)" "beta	${COMMITS[beta]}"
+
+# An older list that left out nothing this theme has is no reason to update.
+{ theme_files "$THEMES/beta" HEAD; printf '/unused.png\n'; } | git -C "$THEMES/beta" sparse-checkout set --no-cone --stdin
+rm "$THEMES/beta/logo.txt"
+assert_equal "a different list or a deleted file is not an update" "$(beta_row)" "beta	${COMMITS[beta]}"
+git -C "$THEMES/beta" checkout --quiet -- logo.txt
 rm -rf "$THEMES/beta"
+reset_calls
+
+# A theme that needs a newer Omarchy is neither installed nor updated to.
+at_least() { TEST_VERSION="$1" bash "$PLUGIN/bin/omarchy-release" "$2" && echo yes || echo no; }
+for row in "4.6.3-1 no" "4.7.0-1 yes" "4.7.0rc1-1 yes" "4.10.0-1 yes" "1:4.6.3-1 no" "5.0-1 yes" \
+  "4.6.0.r10250.g3f7a519-1 yes" "dev (abc1234) yes"; do
+  [[ $(at_least "${row% *}" 4.7.0) == "${row##* }" ]] || fail "releases are told apart, and dev builds count as new" "$row"
+done
+pass "releases are told apart, and dev builds count as new"
+
+older=$(git -C "${REPOS[beta]}" rev-parse HEAD^)
+newest="${COMMITS[beta]}"
+list_beta() {
+  jq --arg commit "$1" --arg min "$2" '.commit = $commit | if $min == "" then del(.omarchy_min) else .omarchy_min = $min end' \
+    "$CDN/v1/themes/beta.json" >"$TMP/beta.json" && mv "$TMP/beta.json" "$CDN/v1/themes/beta.json"
+}
+list_beta "$newest" 4.7.0
+if output=$(TEST_VERSION=4.6.3-1 install_theme beta 2>&1); then fail "an older Omarchy refuses the theme"; fi
+assert_contains "an older Omarchy refuses the theme" "$output" "needs Omarchy 4.7.0 or newer"
+[[ ! -e $THEMES/beta ]] && [[ -z $(find "$THEMES" -name '.beta.*') ]] || fail "and nothing is left behind"
+pass "and nothing is left behind"
+
+list_beta "$older" ""
+TEST_VERSION=4.6.3-1 install_theme beta >/dev/null 2>&1
+list_beta "$newest" 4.7.0
+output=$(TEST_VERSION=4.6.3-1 update_themes beta 2>&1)
+assert_contains "nor is an installed one moved to a version that needs it" "$output" "needs Omarchy 4.7.0"
+assert_equal "it stays where it was" "$(git -C "$THEMES/beta" rev-parse HEAD)" "$older"
+TEST_VERSION=4.7.0-1 update_themes beta >/dev/null 2>&1
+assert_equal "until Omarchy is new enough" "$(git -C "$THEMES/beta" rev-parse HEAD)" "$newest"
+rm -rf "$THEMES/beta"
+write_catalog
+forget_catalog
 reset_calls
 
 # A swap that fails and cannot be undone keeps the old copy rather than
