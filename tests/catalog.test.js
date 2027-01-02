@@ -266,10 +266,10 @@ assertEqual(Catalog.nextCollection(collections, '', -1), 'pair', 'Shift+Tab walk
 // The filter bar's numbers come from one walk; each has to be what turning
 // that one filter on would leave, whatever else is already on.
 const mixed = Catalog.parseCatalog(JSON.stringify({ themes: [
-  { slug: 'a', name: 'A', mode: 'dark', hue: 'blue', featured: true, added_at: recently, colors: { accent: '#3355ff' }, backgrounds: { has_video: true } },
+  { slug: 'a', name: 'A', mode: 'dark', modes: ['dark', 'light'], supertheme: true, hue: 'blue', featured: true, added_at: recently, colors: { accent: '#3355ff' }, backgrounds: { has_video: true } },
   { slug: 'b', name: 'B', mode: 'light', hue: 'orange', featured: false, added_at: longAgo, colors: { accent: '#cc6622' } },
   { slug: 'c', name: 'C', mode: 'dark', hue: 'orange', featured: false, added_at: recently, tags: ['warm'], backgrounds: { has_video: true } },
-  { slug: 'd', name: 'D', mode: 'light', hue: 'blue', featured: true, added_at: longAgo, colors: { accent: '#3050f8' } },
+  { slug: 'd', name: 'D', mode: 'light', supertheme: true, hue: 'blue', featured: true, added_at: longAgo, colors: { accent: '#3050f8' } },
   { slug: 'e', name: 'E', mode: '', hue: 'gray' }
 ] }))
 mixed[0].bookmarked = mixed[1].bookmarked = true
@@ -279,14 +279,14 @@ const have = ['a', 'c', 'elsewhere']
 let combos = 0
 for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
   for (const collection of ['', 'one', 'two', 'gone']) {
-    for (let bits = 0; bits < 256; bits++) {
+    for (let bits = 0; bits < 512; bits++) {
       const f = { ...empty, search, collection, hue: bits & 16 ? 'blue' : '',
         dark: (bits & 3) === 1, light: (bits & 3) === 2, featured: !!(bits & 4), onlyNew: !!(bits & 8), installed: (bits & 3) === 3, video: !!(bits & 32),
-        bookmarks: !!(bits & 64), following: !!(bits & 128) }
+        bookmarks: !!(bits & 64), following: !!(bits & 128), super: !!(bits & 256) }
       const one = patch => Catalog.countWith(mixed, f, have, patch, today, offered)
       const expected = {
         all: one({ dark: false, light: false }), dark: one({ dark: true, light: false }), light: one({ dark: false, light: true }),
-        featured: one({ featured: true }), onlyNew: one({ onlyNew: true }), installed: one({ installed: true }), video: one({ video: true }),
+        featured: one({ featured: true }), onlyNew: one({ onlyNew: true }), installed: one({ installed: true }), video: one({ video: true }), super: one({ super: true }),
         bookmarks: one({ bookmarks: true }), following: one({ following: true }),
         collections: { '': one({ collection: '' }), one: one({ collection: 'one' }), two: one({ collection: 'two' }) }
       }
@@ -299,7 +299,7 @@ for (const search of ['', 'orange', '#3355ff', 'warm', 'zzz']) {
     }
   }
 }
-assert(combos === 5120, 'one walk counts what each filter would leave, across every combination')
+assert(combos === 10240, 'one walk counts what each filter would leave, across every combination')
 
 // Single-pass query() matches filterThemes() + counts(), adds updatesCount,
 // filters outdated themes, and honors curated collection order when sort is empty/'curated'.
@@ -362,6 +362,25 @@ assertEqual(archivedCatalog[0].installs, 0, 'applyMetrics does not mutate origin
 assertEqual(withMetrics[0].installs, 5, 'applyMetrics sets installs')
 assertEqual(names(Catalog.query(withMetrics, empty, [], today, 'trending', [], []).themes), 'one three two', 'query() sorts by trending (week -> month -> stars)')
 assertEqual(names(Catalog.query(withMetrics, empty, [], today, 'installs', [], []).themes), 'two three one', 'query() sorts by installs (total -> stars)')
+
+// Superthemes: the registry says which, and what each brings.
+const supers = Catalog.parseCatalog(JSON.stringify({ themes: [
+  { slug: 'both', mode: 'light', modes: ['light', 'dark'], supertheme: true, pieces: ['bar', 'sound', 'unheard-of', 'toString'], omarchy_min: '4.7.0' },
+  { slug: 'old', mode: 'dark' }
+] }))
+assertDeepEqual(supers.map(t => t.isSuper), [true, false], 'only what the catalog marks is a supertheme')
+assertDeepEqual(supers[0].pieces.map(p => Catalog.pieceLabel(p)), ['Bar', 'Startup sound'], 'pieces are named, and unknown ones left out')
+assertDeepEqual([supers[1].modes, supers[1].pieces, supers[1].omarchyMin], [['dark'], [], ''], 'an entry from before the fields has its one mode and no pieces')
+assertEqual(names(Catalog.filterThemes(supers, Catalog.filtersFromPayload({ super: true }), [], today)), 'both', 'the payload can ask for superthemes')
+assertEqual(names(Catalog.filterThemes(supers, { ...empty, dark: true }, [], today, 'name')), 'both old', 'a theme with both modes is found under each')
+assertEqual(Catalog.versionLabel('4.7.0'), 'v4.7', 'a version is written the way people say it')
+assertEqual(Catalog.versionLabel('4.7.2'), 'v4.7.2', 'and keeps a patch number that matters')
+const pieceNames = ['windows', 'bar', 'desktop', 'lock', 'icons', 'cursors', 'fonts', 'screensaver', 'splash', 'sound']
+assertDeepEqual(pieceNames.filter(p => Catalog.pieceLabel(p, (key, english) => i18n[key] === english ? 'same' : '') !== 'same'), [], 'every piece is in i18n/en.json, in the same words')
+
+const needs = (min, release) => Catalog.needsNewer({ omarchyMin: min }, release)
+assertDeepEqual([needs('4.7.0', '4.6.3'), needs('4.10.0', '4.9.9'), needs('4.7.2', '4.7.1')], [true, true, true], 'a theme can need a newer release')
+assertDeepEqual([needs('4.7.0', '4.7.0'), needs('4.7.0', '4.10.0'), needs('4.7.0', '5.0'), needs('4.7.0', ''), needs('', '4.6.3')], [false, false, false, false, false], 'one that is new enough, a dev build and a theme that names none are fine')
 
 // What a failed action is reported as.
 assertEqual(Catalog.failureReason("Error: 'x' no longer has the commit.\n", "Cloning into '/a/b'...\n"), "'x' no longer has the commit.", 'the script\'s own error is the reason, not git\'s progress')

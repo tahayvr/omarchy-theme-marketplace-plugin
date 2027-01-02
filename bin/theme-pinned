@@ -8,7 +8,9 @@
 #   theme-pinned --names    the name the marketplace lists each one under,
 #                           which is what the catalog can be asked about again
 #   theme-pinned --commits  "<name><TAB><commit>" per theme, which is how the
-#                           browser tells a theme with a newer validated commit
+#                           browser tells a theme with a newer validated commit;
+#                           "<TAB>files" follows for one whose commit has files
+#                           that theme-update would now check out
 #
 # Exits nonzero when there are none, so a caller can ask whether any exist
 # without reading the list.
@@ -26,6 +28,24 @@ case "${1:-}" in
 --names) mode="names" ;;
 --commits) mode="commits" ;;
 esac
+
+# A theme installed under an older file list lacks what the list has gained since,
+# such as its theme.toml, though its commit is the newest. Git marks what the
+# checkout left out with an S, so a file the user deleted does not count. Nor does
+# alacritty.toml, which Omarchy's own marketplace leaves out.
+lacks_files() {
+  local theme="$1"
+  local rules
+
+  [[ $(git -C "$theme" config core.sparseCheckout) == "true" ]] || return 1
+  rules=$(bash "$BIN_DIR/theme-files" "$theme" HEAD) || return 1
+  [[ $rules != "$(cat "$theme/.git/info/sparse-checkout" 2>/dev/null)" ]] || return 1
+
+  # Counted rather than stopped at the first, which would break the pipe.
+  (( $(git -C "$theme" ls-files -tz | sed -zn 's/^S //p' | grep -zvxF alacritty.toml |
+    git -C "$theme" sparse-checkout check-rules -z --no-cone --rules-file <(printf '%s\n' "$rules") |
+    grep -zc .) > 0 ))
+}
 
 status=1
 
@@ -48,7 +68,11 @@ for theme in "$THEMES_DIR"/*; do
   case "$mode" in
   dirs) printf '%s\n' "$theme" ;;
   names) [[ -z $row ]] || printf '%s\n' "${row%%$'\t'*}" ;;
-  commits) [[ -z $row ]] || printf '%s\n' "$row" ;;
+  commits)
+    [[ -n $row ]] || continue
+    ! lacks_files "$theme" 2>/dev/null || row+=$'\t'"files"
+    printf '%s\n' "$row"
+    ;;
   esac
 done
 

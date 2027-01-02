@@ -41,20 +41,23 @@ looks_like_a_commit() {
 
 # Only the files theme-files names are checked out, so a theme's scripts,
 # editor configs and CI never reach the disk. --filter=blob:none means they are
-# not downloaded either. The path is a fresh one to clone into, not the
-# installed theme: see install_from_catalog.
+# not downloaded either. The list can depend on the commit, so it is asked for
+# once that is here and before anything is checked out.
+limit_files() {
+  local path="$1"
+  local commit="$2"
+
+  bash "$BIN_DIR/theme-files" "$path" "$commit" | git -C "$path" sparse-checkout set --no-cone --stdin
+}
+
+# The path is a fresh one to clone into, not the installed theme: see
+# install_from_catalog.
 clone_listed_theme() {
   local url="$1"
   local path="$2"
 
   if ! git clone --no-checkout --filter=blob:none -- "$url" "$path"; then
     echo "Error: Failed to clone theme repo."
-    return 1
-  fi
-
-  if ! bash "$BIN_DIR/theme-files" | git -C "$path" sparse-checkout set --no-cone --stdin; then
-    rm -rf "$path"
-    echo "Error: Failed to configure the theme's sparse file list."
     return 1
   fi
 }
@@ -64,7 +67,7 @@ clone_listed_theme() {
 # whatever landed since, so the commit is what gets checked out -- and a repo
 # that no longer has it is a failure to report, not something to paper over by
 # taking HEAD.
-pin_theme() {
+fetch_pin() {
   local path="$1"
   local commit="$2"
 
@@ -72,8 +75,6 @@ pin_theme() {
     ! git -C "$path" fetch --quiet origin "$commit" 2>/dev/null; then
     return 1
   fi
-
-  git -C "$path" checkout --quiet --detach "$commit"
 }
 
 # Records the validated commit so theme-update can move the theme to the next
@@ -95,6 +96,7 @@ install_from_catalog() {
   local commit
   local path
   local staging
+  local needs
 
   entry=$(bash "$BIN_DIR/theme-catalog" --entry "$name" --live) || return 1
 
@@ -108,6 +110,13 @@ install_from_catalog() {
 
   if ! looks_like_a_commit "$commit"; then
     echo "Error: the marketplace lists '$name' at '$commit', which is not a commit id."
+    return 1
+  fi
+
+  # An older Omarchy would fail to apply it, or apply only some of it.
+  needs=$(jq -r '.omarchy_min // empty' <<<"$entry")
+  if ! bash "$BIN_DIR/omarchy-release" "$needs"; then
+    echo "Error: '$name' needs Omarchy $needs or newer. Update Omarchy first."
     return 1
   fi
 
@@ -144,9 +153,21 @@ install_from_catalog() {
     return 1
   fi
 
-  if ! pin_theme "$staging/theme" "$commit"; then
+  if ! fetch_pin "$staging/theme" "$commit"; then
     rm -rf "$staging"
     echo "Error: '$name' no longer has the commit the marketplace validated. Refresh the theme marketplace's catalog with Ctrl+R."
+    return 1
+  fi
+
+  if ! limit_files "$staging/theme" "$commit"; then
+    rm -rf "$staging"
+    echo "Error: Failed to configure the theme's sparse file list."
+    return 1
+  fi
+
+  if ! git -C "$staging/theme" checkout --quiet --detach "$commit"; then
+    rm -rf "$staging"
+    echo "Error: Could not check out '$name'."
     return 1
   fi
 

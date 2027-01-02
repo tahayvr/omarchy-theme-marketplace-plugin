@@ -1,0 +1,34 @@
+#!/bin/bash
+
+# Which Omarchy release this is, for themes that need a newer one:
+#
+#   omarchy-release             prints it, such as 4.6.3
+#   omarchy-release <version>   exits nonzero when this one is older than that
+#
+# Only a release has a number to compare. A dev link says "dev (<hash>)", and the
+# edge channel's packages keep the last release's number with what was built since
+# (4.6.0.r10250.g3f7a519-1). Both are ahead of that release, so they print nothing
+# and are taken to be new enough, as is an Omarchy that does not say.
+
+set -uo pipefail
+
+version=$(omarchy-version 2>/dev/null)
+release=""
+if [[ ! $version =~ \.r[0-9]+\. && $version =~ ^([0-9]+:)?([0-9]+(\.[0-9]+)+) ]]; then
+  release="${BASH_REMATCH[2]}"
+fi
+
+if (( $# == 0 )); then
+  printf '%s\n' "$release"
+  exit 0
+fi
+
+[[ -n $release && $1 =~ ^[0-9]+(\.[0-9]+)*$ ]] || exit 0
+
+IFS=. read -ra have <<<"$release"
+IFS=. read -ra need <<<"$1"
+for i in 0 1 2; do
+  (( 10#${have[i]:-0} == 10#${need[i]:-0} )) && continue
+  (( 10#${have[i]:-0} > 10#${need[i]:-0} ))
+  exit
+done

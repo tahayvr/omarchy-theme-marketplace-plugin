@@ -26,9 +26,10 @@ THEME_MOVED=0
 # cloned whole from a URL stays whole.
 resparse() {
   local theme="$1"
+  local commit="$2"
 
   [[ $(git -C "$theme" config core.sparseCheckout) == "true" ]] || return 0
-  bash "$BIN_DIR/theme-files" | git -C "$theme" sparse-checkout set --no-cone --stdin
+  bash "$BIN_DIR/theme-files" "$theme" "$commit" | git -C "$theme" sparse-checkout set --no-cone --stdin
 }
 
 theme_files() {
@@ -40,11 +41,12 @@ theme_files() {
 # theme counts as moved, so the desktop restages it.
 reapply_files() {
   local theme="$1"
+  local commit="$2"
   local before
 
   before=$(theme_files "$theme")
 
-  if ! resparse "$theme"; then
+  if ! resparse "$theme" "$commit"; then
     echo "  could not apply the theme file list"
     return 1
   fi
@@ -90,6 +92,7 @@ update_pinned() {
   local entry
   local latest
   local from_cache
+  local needs
 
   # The registry's own answer first. The cached catalog stands in when it does
   # not answer, but that cache can be older than the install, so what it says
@@ -119,8 +122,15 @@ update_pinned() {
   fi
 
   if [[ $latest == "$installed" ]]; then
-    reapply_files "$theme" || return 1
+    reapply_files "$theme" "$latest" || return 1
     echo "  already at the validated commit ${installed:0:12}"
+    return 0
+  fi
+
+  # What works here stays until Omarchy itself is updated.
+  needs=$(jq -r '.omarchy_min // empty' <<<"$entry")
+  if ! bash "$BIN_DIR/omarchy-release" "$needs"; then
+    echo "  the newest version needs Omarchy $needs; left at ${installed:0:12}"
     return 0
   fi
 
@@ -137,7 +147,7 @@ update_pinned() {
     return 0
   fi
 
-  if ! resparse "$theme"; then
+  if ! resparse "$theme" "$latest"; then
     echo "  could not apply the theme file list; left at ${installed:0:12}"
     return 1
   fi

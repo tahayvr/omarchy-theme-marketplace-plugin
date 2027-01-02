@@ -18,6 +18,7 @@ var TOGGLES = [
   { key: "featured" },
   { key: "installed" },
   { key: "video" },
+  { key: "super" },
   { key: "bookmarks" },
   { key: "following" }
 ]
@@ -37,6 +38,7 @@ function toggleLabel(key, tr) {
   if (key === "onlyNew") return t("filterNew", "New")
   if (key === "installed") return t("installed", "Installed")
   if (key === "video") return t("filterVideo", "Video")
+  if (key === "super") return t("filterSuper", "Superthemes")
   if (key === "bookmarks") return t("filterBookmarks", "Bookmarks")
   if (key === "following") return t("filterFollowing", "Following")
   return key
@@ -52,7 +54,7 @@ function hueLabel(hue, tr) {
 }
 
 function emptyFilters() {
-  return { search: "", hue: "", collection: "", dark: false, light: false, featured: false, onlyNew: false, installed: false, video: false, bookmarks: false, following: false }
+  return { search: "", hue: "", collection: "", dark: false, light: false, featured: false, onlyNew: false, installed: false, video: false, super: false, bookmarks: false, following: false }
 }
 
 function filtersFromPayload(payload) {
@@ -68,6 +70,7 @@ function filtersFromPayload(payload) {
   f.onlyNew = payload.onlyNew === true
   f.installed = payload.installed === true
   f.video = payload.video === true
+  f.super = payload.super === true
   f.bookmarks = payload.bookmarks === true
   f.following = payload.following === true
   return f
@@ -127,7 +130,9 @@ function parseCatalog(raw) {
       artist: String(typeof t.author === "object" && t.author ? (t.author.login || "") : (t.author || "")),
       description: String(t.description || ""),
       license: String(t.license || ""),
+      // The one it starts in, and every one it has.
       mode: String(t.mode || ""),
+      modes: Array.isArray(t.modes) && t.modes.length ? t.modes.map(String) : [String(t.mode || "")],
       hue: String(t.hue || ""),
       tags: tagsOf(t.tags),
       generation: String(t.generation || ""),
@@ -145,6 +150,12 @@ function parseCatalog(raw) {
       backgroundCount: Number(backgrounds.count || 0),
       backgroundBytes: Number(backgrounds.total_bytes || 0),
       hasVideo: backgrounds.has_video === true,
+      // A theme.toml that changes more of the desktop than its colors, and what
+      // a theme brings beyond colors and wallpapers. The registry decides both.
+      isSuper: t.supertheme === true,
+      pieces: piecesOf(t.pieces),
+      // Set only for a theme that needs a newer Omarchy than the plugin does.
+      omarchyMin: String(t.omarchy_min || ""),
       introCount: countIn(t.installed_files, "backgrounds/intros/"),
       loopCount: countIn(t.installed_files, "backgrounds/loops/"),
       ignoredOnInstall: Array.isArray(t.ignored_on_install) ? t.ignored_on_install : []
@@ -157,6 +168,51 @@ function parseCatalog(raw) {
   }
 
   return out
+}
+
+// What a theme can bring beyond colors and wallpapers, by the registry's names.
+var PIECES = {
+  windows: "Windows",
+  bar: "Bar",
+  desktop: "Desktop",
+  lock: "Lock screen",
+  icons: "Icons",
+  cursors: "Cursors",
+  fonts: "Fonts",
+  screensaver: "Screensaver",
+  splash: "Unlock screen",
+  sound: "Startup sound"
+}
+
+// One this version has no words for is left out.
+function piecesOf(pieces) {
+  if (!Array.isArray(pieces)) return []
+  return pieces.filter(function(piece) { return Object.prototype.hasOwnProperty.call(PIECES, piece) })
+}
+
+function pieceLabel(piece, tr) {
+  return translator(tr)("piece" + piece.charAt(0).toUpperCase() + piece.slice(1), PIECES[piece])
+}
+
+// "4.7.0" as people write it: v4.7.
+function versionLabel(version) {
+  return "v" + String(version || "").replace(/^(\d+\.\d+)\.0$/, "$1")
+}
+
+// Whether a theme needs a newer Omarchy than this release, as bin/omarchy-release
+// prints it: nothing for a dev or edge build, which is ahead of any release.
+function needsNewer(theme, release) {
+  if (!theme || !release || !/^\d+(\.\d+)*$/.test(theme.omarchyMin)) return false
+  var have = release.split(".").map(Number)
+  var need = theme.omarchyMin.split(".").map(Number)
+  for (var i = 0; i < 3; i++) {
+    if ((have[i] || 0) !== (need[i] || 0)) return (have[i] || 0) < (need[i] || 0)
+  }
+  return false
+}
+
+function hasMode(theme, mode) {
+  return theme.modes.indexOf(mode) !== -1
 }
 
 function tagsOf(tags) {
@@ -387,12 +443,13 @@ function matches(theme, needle) {
 
 function passes(theme, filters, installed, today, members) {
   if (members && !members[theme.name]) return false
-  if (filters.dark && theme.mode !== "dark") return false
-  if (filters.light && theme.mode !== "light") return false
+  if (filters.dark && !hasMode(theme, "dark")) return false
+  if (filters.light && !hasMode(theme, "light")) return false
   if (filters.featured && !theme.featured) return false
   if (filters.installed && !installed[theme.name]) return false
   if (filters.onlyNew && !isNew(theme, today)) return false
   if (filters.video && !theme.hasVideo) return false
+  if (filters.super && !theme.isSuper) return false
   if (filters.bookmarks && !theme.bookmarked) return false
   if (filters.following && !theme.followed) return false
   if (filters.hue && theme.hue !== filters.hue) return false
@@ -511,7 +568,7 @@ function counts(themes, filters, installedNames, today, collections) {
   var installed = {}
   var memberOf = {}
   var list = installedNames || []
-  var out = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, bookmarks: 0, following: 0, collections: { "": 0 } }
+  var out = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, super: 0, bookmarks: 0, following: 0, collections: { "": 0 } }
   var i, j
 
   for (i = 0; i < list.length; i++) installed[list[i]] = true
@@ -535,26 +592,28 @@ function counts(themes, filters, installedNames, today, collections) {
     var isInstalled = installed[t.name] === true
     var slugs = memberOf[t.name] || {}
 
-    var mode = (!filters.dark || t.mode === "dark") && (!filters.light || t.mode === "light")
+    var mode = (!filters.dark || hasMode(t, "dark")) && (!filters.light || hasMode(t, "light"))
     var feat = !filters.featured || isFeatured
     var fresh = !filters.onlyNew || isFresh
     var inst = !filters.installed || isInstalled
     var coll = !current || slugs[current.slug] === true
     var video = !filters.video || t.hasVideo === true
+    var sup = !filters.super || t.isSuper
     var bookmark = !filters.bookmarks || t.bookmarked
     var following = !filters.following || t.followed
 
     if (mode && feat && fresh && inst && coll) {
-      if (bookmark && following && t.hasVideo) out.video++
-      if (video && following && t.bookmarked) out.bookmarks++
-      if (video && bookmark && t.followed) out.following++
+      if (sup && bookmark && following && t.hasVideo) out.video++
+      if (video && bookmark && following && t.isSuper) out.super++
+      if (video && sup && following && t.bookmarked) out.bookmarks++
+      if (video && sup && bookmark && t.followed) out.following++
     }
-    if (!video || !bookmark || !following) continue
+    if (!video || !sup || !bookmark || !following) continue
 
     if (feat && fresh && inst && coll) {
       out.all++
-      if (t.mode === "dark") out.dark++
-      if (t.mode === "light") out.light++
+      if (hasMode(t, "dark")) out.dark++
+      if (hasMode(t, "light")) out.light++
     }
     if (mode && fresh && inst && coll && isFeatured) out.featured++
     if (mode && feat && inst && coll && isFresh) out.onlyNew++
@@ -697,7 +756,7 @@ function query(themes, filters, installedNames, today, sort, collections, outdat
   var memberOf = {}
   var members = null
   var distances = {}
-  var countsOut = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, bookmarks: 0, following: 0, collections: { "": 0 } }
+  var countsOut = { all: 0, dark: 0, light: 0, featured: 0, onlyNew: 0, installed: 0, video: 0, super: 0, bookmarks: 0, following: 0, collections: { "": 0 } }
   var updatesCount = 0
   var out = []
   var list = installedNames || []
@@ -735,33 +794,35 @@ function query(themes, filters, installedNames, today, sort, collections, outdat
     var isOutdated = outdated[t.name] === true
     var slugs = memberOf[t.name] || {}
 
-    var modeOk = (!filters.dark || t.mode === "dark") && (!filters.light || t.mode === "light")
+    var modeOk = (!filters.dark || hasMode(t, "dark")) && (!filters.light || hasMode(t, "light"))
     var featOk = !filters.featured || isFeatured
     var freshOk = !filters.onlyNew || isFresh
     var instOk = !filters.installed || isInstalled
     var collOk = !current || slugs[current.slug] === true
     var videoOk = !filters.video || t.hasVideo === true
+    var superOk = !filters.super || t.isSuper
     var hueOk = !filters.hue || t.hue === filters.hue
     var updOk = !filters.outdated || isOutdated
     var bookOk = !filters.bookmarks || t.bookmarked === true
     var followOk = !filters.following || t.followed === true
     var savedOk = bookOk && followOk
 
-    if (modeOk && featOk && freshOk && instOk && collOk && videoOk && savedOk && isOutdated && hueOk) {
+    if (modeOk && featOk && freshOk && instOk && collOk && videoOk && superOk && savedOk && isOutdated && hueOk) {
       updatesCount++
     }
 
     if (hueOk && updOk) {
       if (modeOk && featOk && freshOk && instOk && collOk) {
-        if (savedOk && t.hasVideo === true) countsOut.video++
-        if (videoOk && followOk && t.bookmarked === true) countsOut.bookmarks++
-        if (videoOk && bookOk && t.followed === true) countsOut.following++
+        if (superOk && savedOk && t.hasVideo === true) countsOut.video++
+        if (videoOk && savedOk && t.isSuper) countsOut.super++
+        if (videoOk && superOk && followOk && t.bookmarked === true) countsOut.bookmarks++
+        if (videoOk && superOk && bookOk && t.followed === true) countsOut.following++
       }
-      if (videoOk && savedOk) {
+      if (videoOk && superOk && savedOk) {
         if (featOk && freshOk && instOk && collOk) {
           countsOut.all++
-          if (t.mode === "dark") countsOut.dark++
-          if (t.mode === "light") countsOut.light++
+          if (hasMode(t, "dark")) countsOut.dark++
+          if (hasMode(t, "light")) countsOut.light++
         }
         if (modeOk && freshOk && instOk && collOk && isFeatured) countsOut.featured++
         if (modeOk && featOk && instOk && collOk && isFresh) countsOut.onlyNew++
@@ -773,7 +834,7 @@ function query(themes, filters, installedNames, today, sort, collections, outdat
       }
     }
 
-    if (modeOk && featOk && freshOk && instOk && collOk && videoOk && savedOk && hueOk && updOk) {
+    if (modeOk && featOk && freshOk && instOk && collOk && videoOk && superOk && savedOk && hueOk && updOk) {
       out.push(t)
     }
   }
@@ -798,6 +859,9 @@ if (typeof module !== "undefined") {
     METRIC_SORTS: METRIC_SORTS,
     availableSorts: availableSorts,
     toggleLabel: toggleLabel,
+    pieceLabel: pieceLabel,
+    versionLabel: versionLabel,
+    needsNewer: needsNewer,
     hueLabel: hueLabel,
     failureReason: failureReason,
     nextSort: nextSort,

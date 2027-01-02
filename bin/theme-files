@@ -9,6 +9,10 @@
 #
 # Only listed themes are held to it. `omarchy theme install <url>` is the user
 # naming a repository themselves, and clones it whole.
+#
+#   theme-files                    the list for any theme
+#   theme-files <clone> <commit>   the same, with what that commit's theme.toml
+#                                  can point at when it has one
 
 set -uo pipefail
 
@@ -27,13 +31,12 @@ THEME_FILES=(
   # alacritty.toml is never staged, but it is where omarchy-theme-set derives
   # colors.toml for themes written before it existed.
   "/colors.toml"
+  "/theme.toml"
   "/alacritty.toml"
   "/light.mode"
 
-  # The image the theme is shown by. The boot splash and login screen take
-  # their colors from colors.toml (splash_background and the rest), and icon
-  # sets are chosen apart from the theme, so a listed theme ships no unlock
-  # images or icons.theme.
+  # The image the theme is shown by. The unlock images and icons.theme older
+  # themes keep beside it are not read any more.
   "/preview.png"
   "/preview.jpg"
   "/preview.jpeg"
@@ -47,6 +50,11 @@ THEME_FILES=(
   "/preview.mkv"
   "/preview.avi"
 
+  # Played at login, by those who turned that on.
+  "/startup.mp3"
+  "/startup.ogg"
+  "/startup.wav"
+
   # Terms the theme is offered under, and whatever it says about itself.
   "/LICENSE"
   "/LICENSE.md"
@@ -58,8 +66,8 @@ THEME_FILES=(
   # A gitignore pattern naming a file also matches a *directory* of that name,
   # so without this a repo shipping `colors.toml/` as a directory would have
   # everything inside it checked out. Excluding every directory and then naming
-  # the wallpapers back in leaves backgrounds/ the only directory a theme may
-  # fill; the same exclusion is repeated below for the folders inside it.
+  # files back in leaves the ones below the only directories a theme may fill;
+  # the same exclusion is repeated for the folders inside each.
   "!/*/"
 
   # Wallpapers, by the extensions omarchy-theme-set will cycle through.
@@ -98,6 +106,68 @@ THEME_FILES=(
   # And no directory named like a video inside them, for the same reason.
   "!/backgrounds/intros/*/"
   "!/backgrounds/loops/*/"
+
+  # A theme.toml with both modes can keep wallpapers for one of them apart.
+  "/backgrounds/light/*.jpg"
+  "/backgrounds/light/*.jpeg"
+  "/backgrounds/light/*.png"
+  "/backgrounds/light/*.gif"
+  "/backgrounds/light/*.bmp"
+  "/backgrounds/light/*.webp"
+  "/backgrounds/light/*.mp4"
+  "/backgrounds/light/*.m4v"
+  "/backgrounds/light/*.mov"
+  "/backgrounds/light/*.webm"
+  "/backgrounds/light/*.mkv"
+  "/backgrounds/light/*.avi"
+  "/backgrounds/dark/*.jpg"
+  "/backgrounds/dark/*.jpeg"
+  "/backgrounds/dark/*.png"
+  "/backgrounds/dark/*.gif"
+  "/backgrounds/dark/*.bmp"
+  "/backgrounds/dark/*.webp"
+  "/backgrounds/dark/*.mp4"
+  "/backgrounds/dark/*.m4v"
+  "/backgrounds/dark/*.mov"
+  "/backgrounds/dark/*.webm"
+  "/backgrounds/dark/*.mkv"
+  "/backgrounds/dark/*.avi"
+  "!/backgrounds/light/*/"
+  "!/backgrounds/dark/*/"
+
+  # What a supertheme brings beyond colors and wallpapers, all of it data: app
+  # icons, a cursor set, fonts, a screensaver (a shader or a movie, never QML)
+  # and the pictures for the unlock and shutdown screens.
+  "/icons/*.svg"
+  "/icons/*.svg.tpl"
+  "/icons/*.png"
+  "!/icons/*/"
+  "/cursors/cursors.toml"
+  "/cursors/*.svg.tpl"
+  "!/cursors/*/"
+  "/fonts/*.ttf"
+  "/fonts/*.otf"
+  "/fonts/*.ttc"
+  "!/fonts/*/"
+  "/screensaver/screensaver.toml"
+  "/screensaver/screensaver.frag"
+  "/screensaver/screensaver.mp4"
+  "/screensaver/screensaver.webm"
+  "/screensaver/image[1-4].png"
+  "/screensaver/image[1-4].jpg"
+  "/screensaver/image[1-4].webp"
+  "!/screensaver/*/"
+  "/splash/*.png"
+  "!/splash/*/"
 )
+
+# A theme.toml names the pictures it draws titlebars, frames and bar marks with
+# by any path in the theme, always an SVG or a PNG, and the text art for About
+# and the screensaver the same way. Only a theme that has one gets them all, so
+# other themes' screenshots and artwork are left in the repo.
+# It is also a palette, so there is nothing to derive from an alacritty.toml.
+if (( $# == 2 )) && [[ $(git -C "$1" ls-tree "$2" -- theme.toml) == "100"* ]]; then
+  THEME_FILES+=("!/alacritty.toml" "*.svg" "*.png" "*.txt" "!*/")
+fi
 
 printf '%s\n' "${THEME_FILES[@]}"

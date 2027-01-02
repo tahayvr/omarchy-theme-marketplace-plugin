@@ -316,6 +316,7 @@ Item {
   property string catalogWarning: ""
 
   property var themes: []
+  readonly property bool hasSuperthemes: themes.some(function(theme) { return theme.isSuper })
   property var filtered: []
   // The curators' collections that are in season, from the same catalog.
   property var collections: []
@@ -330,6 +331,11 @@ Item {
   // The commit each marketplace theme is pinned to, by its listed name, so a
   // theme the registry has validated a newer commit of can offer an update.
   property var installedCommits: ({})
+  // Set on a numbered release, and empty on a dev or edge build.
+  property string omarchyRelease: ""
+  onOmarchyReleaseChanged: if (root.themes.length > 0) root.scheduleRebuild()
+  // Installed under an older file list, and lacking files an update would bring.
+  property var lackingFiles: ({})
   property var outdatedNames: []
   property var outdatedSet: ({})
   // What an install or update here last came to, by theme: the commit the
@@ -396,7 +402,7 @@ Item {
   readonly property int innerRadius: Math.max(2, cornerRadius - 2)
   property string fontFamily: Style.font.menuFamily
 
-  // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video,
+  // Nerd Font glyphs: search, refresh, close, star, check, shuffle, video, bolt,
   // download, bell, moon, sun, sort, bookmark (filled and outlined), person.
   readonly property string glyphShuffle: "\uf074"
   readonly property string glyphSearch: ""
@@ -406,6 +412,7 @@ Item {
   readonly property string glyphNew: "\uDB81\uDE74"
   readonly property string glyphCheck: ""
   readonly property string glyphVideo: "\uf008"
+  readonly property string glyphSuper: "\uf0e7"
   readonly property string glyphInstalls: "\uf019"
   readonly property string glyphBell: "\uf0f3"
   readonly property string glyphDark: "\uf186"
@@ -474,6 +481,7 @@ Item {
     if (busyName === current.name) return "busy"
     if (activeName === current.name) return "inUse"
     if (isInstalled(current.name)) return "installed"
+    if (ThemeCatalog.needsNewer(current, omarchyRelease)) return "tooNew"
     return "available"
   }
 
@@ -832,7 +840,9 @@ Item {
 
   // Label/value pairs for the facts under the actions.
   function detailRows(theme) {
-    var style = theme.mode === "light" ? strings.t("filterLight") : strings.t("filterDark")
+    var style = theme.modes.map(function(mode) {
+      return mode === "light" ? strings.t("filterLight") : strings.t("filterDark")
+    }).join(root.factSeparator)
     if (theme.hue) style += root.factSeparator + ThemeCatalog.hueLabel(theme.hue, root.tr)
 
     var wallpapers = strings.t("none")
@@ -857,6 +867,12 @@ Item {
     if (motion.length > 0)
       rows.push({ label: strings.t("detailMotion"), value: motion.join(root.factSeparator) })
 
+    // What it brings beyond colors and wallpapers; most themes bring nothing more.
+    if (theme.pieces.length > 0)
+      rows.push({ label: strings.t("detailChanges"), value: theme.pieces.map(function(piece) {
+        return ThemeCatalog.pieceLabel(piece, root.tr)
+      }).join(root.factSeparator) })
+
     rows.push({ label: strings.t("detailLicense"), value: theme.license || strings.t("licenseNotStated") })
     rows.push({ label: strings.t("detailListed"), value: root.listedDate(theme.addedAt) || "—" })
     return rows
@@ -875,6 +891,8 @@ Item {
   function isOutdated(theme) {
     if (!theme || !theme.commit) return false
     if (root.installedSet[theme.name] !== true) return false
+    if (ThemeCatalog.needsNewer(theme, root.omarchyRelease)) return false
+    if (root.lackingFiles[theme.name] === true) return true
     var pinned = root.installedCommits[theme.name]
     var settled = root.settledCommits[theme.name]
     if (settled && settled.listed === theme.commit && settled.pinned === pinned) return false
@@ -1191,6 +1209,15 @@ Item {
   }
 
   Process {
+    running: true
+    command: root.script("omarchy-release")
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.omarchyRelease = String(text || "").trim()
+    }
+  }
+
+  Process {
     id: installedProc
     command: root.script("theme-pinned").concat(["--commits"])
     stdout: StdioCollector {
@@ -1199,15 +1226,18 @@ Item {
         var lines = String(text || "").trim()
         var names = []
         var commits = {}
+        var lacking = {}
         var rows = lines ? lines.split("\n") : []
         for (var i = 0; i < rows.length; i++) {
           var parts = rows[i].split("\t")
           if (!parts[0]) continue
           names.push(parts[0])
           commits[parts[0]] = parts[1] || ""
+          if (parts[2] === "files") lacking[parts[0]] = true
         }
         root.installedNames = names
         root.installedCommits = commits
+        root.lackingFiles = lacking
         if (root.settling.length > 0) root.noteSettled(commits)
         if (root.themes.length > 0) root.scheduleRebuild()
       }
@@ -1567,18 +1597,21 @@ Item {
             }
 
             Repeater {
-              model: ["featured", "installed", "video", "bookmarks", "following"]
+              model: ["featured", "installed", "video", "super", "bookmarks", "following"]
 
               Chip {
                 required property string modelData
 
                 // These are named on hover.
                 readonly property string iconTip: modelData === "video" ? strings.t("tipVideo")
+                  : modelData === "super" ? strings.t("tipSuper")
                   : modelData === "bookmarks" ? strings.t("tipBookmarks")
                   : modelData === "following" ? strings.t("tipFollowing") : ""
 
+                // Nothing to filter until the marketplace lists a supertheme.
+                visible: modelData !== "super" || root.hasSuperthemes || root.filters.super === true
                 height: root.controlHeight
-                glyph: ({ featured: root.glyphStar, video: root.glyphVideo,
+                glyph: ({ featured: root.glyphStar, video: root.glyphVideo, super: root.glyphSuper,
                   bookmarks: root.glyphBookmark, following: root.glyphFollowing })[modelData] || ""
                 label: iconTip ? "" : ThemeCatalog.toggleLabel(modelData, root.tr)
                 tip: iconTip ? iconTip.arg(root.toggleKeys(modelData)) : root.toggleKeys(modelData)
@@ -1867,6 +1900,12 @@ Item {
                         Badge {
                           visible: cell.modelData.hasVideo
                           glyph: root.glyphVideo
+                        }
+
+                        Badge {
+                          visible: cell.modelData.isSuper
+                          glyph: root.glyphSuper
+                          tip: strings.t("supertheme")
                         }
                       }
 
@@ -2281,6 +2320,7 @@ Item {
                           return strings.t("removing")
                         }
                         if (root.currentState === "inUse") return strings.t("inUse")
+                        if (root.currentState === "tooNew") return strings.t("needsOmarchy").arg(ThemeCatalog.versionLabel(root.current.omarchyMin))
                         if (root.currentState === "installed") return strings.t("use").arg(ThemeCatalog.isolate(root.current.title))
                         return strings.t("install").arg(ThemeCatalog.isolate(root.current.title))
                       }
@@ -2368,6 +2408,18 @@ Item {
                   visible: root.current !== null && root.isOwnCopy(root.current.name)
                   wrapMode: Text.WordWrap
                   text: strings.t("ownCopyNote")
+                  color: root.foreground
+                  opacity: 0.6
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.bodySmall
+                }
+
+                Text {
+                  textFormat: Text.PlainText
+                  width: parent.width
+                  visible: root.current !== null && root.current.omarchyMin !== "" && root.currentState !== "tooNew"
+                  wrapMode: Text.WordWrap
+                  text: root.current ? strings.t("needsOmarchy").arg(ThemeCatalog.versionLabel(root.current.omarchyMin)) : ""
                   color: root.foreground
                   opacity: 0.6
                   font.family: root.fontFamily
@@ -2718,19 +2770,25 @@ Item {
     }
   }
 
-  // A small mark laid over a preview: an icon alone for featured, new and video,
-  // and words for what is installed.
+  // A small mark laid over a preview: an icon alone for featured, new, video and
+  // superthemes, and words for what is installed.
   component Badge: Rectangle {
     id: badge
 
     property string glyph: ""
     property string label: ""
+    property string tip: ""
     property bool filled: false
 
     width: badgeRow.width + Style.spacing.md * 2
     height: Style.font.caption + Style.spacing.sm * 2
     radius: Style.spacing.xs
     color: filled ? root.accent : Util.alpha(root.background, 0.85)
+
+    HoverHandler {
+      enabled: badge.tip !== ""
+      onHoveredChanged: root.hoverTip(badge, badge.tip, hovered)
+    }
 
     Row {
       id: badgeRow
